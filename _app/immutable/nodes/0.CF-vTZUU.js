@@ -1,0 +1,1 @@
+import{t as e}from"../chunks/C6IIez8m.js";import{t}from"../chunks/CrGAry4h.js";export{t as component,e as universal};
