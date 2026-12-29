@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { useAnalyser } from '$lib/analyser.svelte'
+	import { useAnalyser } from '#lib/analyser.svelte.js'
 
 	const analyser = useAnalyser()
 
@@ -29,6 +29,7 @@
 	let rms = $state.raw(analyser.rms)
 	let peak = $state.raw(analyser.peak)
 
+	let onsetUntil = 0
 	let frameID = 0
 	const frame = () => {
 		frameID = requestAnimationFrame(frame)
@@ -45,6 +46,26 @@
 		energyCurve = analyser.energyCurve
 
 		flux = analyser.flux
+
+		// Onsets last a single frame; hold them briefly so they can be seen.
+		const now = performance.now()
+		if (analyser.onset) {
+			onsetUntil = now + 150
+			onsetStrength = analyser.onsetStrength
+		} else {
+			onsetStrength *= 0.9
+		}
+		onset = now < onsetUntil
+
+		tilt = analyser.tilt
+		centroidHz = analyser.centroidHz
+
+		kick = analyser.kick
+		snare = analyser.snare
+		hat = analyser.hat
+
+		rms = analyser.rms
+		peak = analyser.peak
 	}
 
 	$effect(() => {
@@ -64,10 +85,7 @@
 	<div class="row">
 		<div class="label">mic</div>
 		<div class="value">
-			<span
-				class:active
-				class="badge"
-			>
+			<span class={['badge', { active }]}>
 				<span class="badge-dot"></span>
 				{active ? 'active' : 'idle'}
 			</span>

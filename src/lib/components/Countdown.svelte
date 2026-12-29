@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { useCountdown } from '$lib/hooks/useCountdown.svelte'
+	import { useCountdown } from '#lib/hooks/useCountdown.svelte.js'
 	import { fade } from 'svelte/transition'
 
 	const countdown = useCountdown()

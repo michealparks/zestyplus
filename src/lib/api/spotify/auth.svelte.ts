@@ -1,4 +1,5 @@
 import { getContext, setContext } from 'svelte'
+import { goto } from '$app/navigation'
 import {
 	authorizationEndpoint,
 	tokenEndpoint,
@@ -46,6 +47,8 @@ const generateRandomString = (length: number) => {
 	return values.reduce((acc, x) => acc + possible[x % possible.length], '')
 }
 
+const RETURN_PATH_KEY = 'spotify_return_path'
+
 const redirectToSpotifyAuthorize = async () => {
 	const codeVerifier = generateRandomString(64)
 
@@ -55,6 +58,8 @@ const redirectToSpotifyAuthorize = async () => {
 	const authUrl = new URL(authorizationEndpoint)
 
 	window.localStorage.setItem('code_verifier', codeVerifier)
+	// The callback lands on the redirect URL (`/`), so remember where to return.
+	window.sessionStorage.setItem(RETURN_PATH_KEY, window.location.pathname)
 
 	const params = {
 		response_type: 'code',
@@ -123,7 +128,7 @@ const getUserData = async () => {
 const MAX_REFRESH_RETRIES = 3
 
 export const fetchAuthCode = async (
-	retries = 0,
+	retries = 0
 ): Promise<LoggedInState | LoggedOutState | ErrorState> => {
 	// On page load, try to fetch auth code from current browser search URL
 	const args = new URLSearchParams(window.location.search)
@@ -145,6 +150,14 @@ export const fetchAuthCode = async (
 
 		const updatedUrl = url.search ? url.href : url.href.replace('?', '')
 		window.history.replaceState({}, document.title, updatedUrl)
+
+		const returnPath = sessionStorage.getItem(RETURN_PATH_KEY)
+		sessionStorage.removeItem(RETURN_PATH_KEY)
+
+		if (returnPath && returnPath !== window.location.pathname) {
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- path came from this app
+			void goto(returnPath, { replaceState: true })
+		}
 	}
 
 	// If we have a token, we're logged in

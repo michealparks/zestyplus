@@ -3,7 +3,7 @@
 	import { IsIdle } from 'runed'
 
 	import Spotify from './Spotify.svelte'
-	import { Keybindings, useKeybinding } from '$lib/hooks/keybindings.svelte'
+	import { Keybindings, useKeybinding } from '#lib/hooks/keybindings.svelte.js'
 
 	let open = $state(false)
 

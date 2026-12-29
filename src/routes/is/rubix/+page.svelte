@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { hueShift, useAnalyser } from '$lib'
+	import { hueShift, useAnalyser } from '#lib'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		Color,
@@ -102,7 +102,7 @@
 	volumetricMaterial.steps = 12
 	volumetricMaterial.offsetNode = bayer16(screenCoordinate) // Add dithering to reduce banding
 	volumetricMaterial.scatteringNode = Fn(
-		({ positionRay }: { positionRay: Node }) => {
+		({ positionRay }: { positionRay: Node<'vec3'> }) => {
 			// Return the amount of fog based on the noise texture
 
 			const timeScaled = vec3(time, 0, time.mul(0.3))
@@ -276,9 +276,7 @@
 		const prev = r === 0 ? 0 : cubeCount(r - 1)
 		let offset = index_ - prev
 
-		let x = 0,
-			y = 0,
-			z = 0
+		let x: number, y: number, z: number
 
 		if (r === 0) {
 			// center voxel

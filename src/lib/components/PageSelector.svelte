@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition'
 	import { IsIdle } from 'runed'
-	import { transitionPage } from '$lib/hooks/pages.svelte'
+	import { transitionPage } from '#lib/hooks/pages.svelte.js'
 
 	const idle = new IsIdle({ timeout: 3000 })
 </script>
@@ -14,12 +14,16 @@
 		<button
 			type="button"
 			class="variant-filled btn-icon btn-icon-sm"
-			onclick={() => transitionPage(-1)}>←</button
+			onclick={() => transitionPage(-1)}
 		>
+			←
+		</button>
 		<button
 			type="button"
 			class="variant-filled btn-icon btn-icon-sm"
-			onclick={() => transitionPage(+1)}>→</button
+			onclick={() => transitionPage(+1)}
 		>
+			→
+		</button>
 	</div>
 {/if}

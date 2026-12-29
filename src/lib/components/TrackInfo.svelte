@@ -2,8 +2,8 @@
 	/* eslint-disable svelte/no-navigation-without-resolve */
 
 	import { fade } from 'svelte/transition'
-	import { useTrack } from '$lib'
-	import { useSettings } from '$lib/hooks/useSettings.svelte'
+	import { useTrack } from '#lib'
+	import { useSettings } from '#lib/hooks/useSettings.svelte.js'
 
 	const { showTrackInfo } = useSettings()
 	const track = useTrack()

@@ -74,7 +74,10 @@
 		skinWeights.push(1 - weight, weight, 0, 0)
 	}
 	geometry.setAttribute('skinIndex', new Uint16BufferAttribute(skinIndices, 4))
-	geometry.setAttribute('skinWeight', new Float32BufferAttribute(skinWeights, 4))
+	geometry.setAttribute(
+		'skinWeight',
+		new Float32BufferAttribute(skinWeights, 4)
+	)
 
 	mesh.geometry = geometry
 	mesh.bind(skeleton)

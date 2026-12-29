@@ -11,7 +11,7 @@ export function normalizeToUnitIntervalLog(
 	n: number,
 	min1: number,
 	max1: number,
-	base: number = 10
+	base = 10
 ): number {
 	// Normalize the number to 0-1
 	const normalized = (n - min1) / (max1 - min1)

@@ -28,6 +28,18 @@ export class BoidsController {
 	separationRadius = 100
 	obstacleRadius = 100
 
+	/** How strongly pulling obstacles draw flock entities toward them. */
+	attractWeight = 0
+	/** Flock entities farther than this from an obstacle feel no pull. */
+	attractRadius = 400
+	/**
+	 * Inside this distance the pull fades out, so entities orbit an obstacle
+	 * instead of diving into it.
+	 */
+	attractCoreRadius = 120
+	/** Per-obstacle pull strength [0..1], indexed like `obstacleEntities`. */
+	obstaclePulls: Float32Array = new Float32Array()
+
 	/**
 	 * Constructor for the BoidsController
 	 * @param boundaryX world size in x axis
@@ -137,23 +149,27 @@ export class BoidsController {
 			const cohVel = this.computeCohesion(entity)
 			const sepVel = this.computeSeparation(entity)
 			const obsVel = this.computeObstacles(entity)
+			const attVel = this.computeAttraction(entity)
 
 			// add components
 			const vx =
 				this.aligmentWeight * aligmentVel[0] +
 				this.cohesionWeight * cohVel[0] +
 				50 * this.separationWeight * sepVel[0] +
-				100 * obsVel[0]
+				100 * obsVel[0] +
+				this.attractWeight * attVel[0]
 			const vy =
 				this.aligmentWeight * aligmentVel[1] +
 				this.cohesionWeight * cohVel[1] +
 				50 * this.separationWeight * sepVel[1] +
-				100 * obsVel[1]
+				100 * obsVel[1] +
+				this.attractWeight * attVel[1]
 			const vz =
 				this.aligmentWeight * aligmentVel[2] +
 				this.cohesionWeight * cohVel[2] +
 				50 * this.separationWeight * sepVel[2] +
-				100 * obsVel[2]
+				100 * obsVel[2] +
+				this.attractWeight * attVel[2]
 
 			entity.addVelocity(vx, vy, vz)
 			entity.move(
@@ -297,6 +313,58 @@ export class BoidsController {
 		)
 
 		return [sepX, sepY, sepZ]
+	}
+
+	/**
+	 * Computes the pull toward obstacles with a pull strength set in
+	 * `obstaclePulls`. Each pull is a unit direction scaled by its strength,
+	 * fading in from `attractRadius` and out again inside `attractCoreRadius`,
+	 * with the total capped at unit length.
+	 * Obstacles are few, so they are checked directly instead of via the grid.
+	 */
+	computeAttraction(entity: Entity): [number, number, number] {
+		let ax = 0
+		let ay = 0
+		let az = 0
+
+		const pulls = this.obstaclePulls
+		if (this.attractWeight === 0 || pulls.length === 0) return [ax, ay, az]
+
+		const outer = this.attractRadius
+		const core = this.attractCoreRadius
+
+		for (let i = 0, l = this.obstacleEntities.length; i < l; i++) {
+			const pull = pulls[i]
+			if (!(pull > 0)) continue
+
+			const obstacle = this.obstacleEntities[i]
+			const dx = obstacle.x - entity.x
+			const dy = obstacle.y - entity.y
+			const dz = obstacle.z - entity.z
+			const d2 = dx * dx + dy * dy + dz * dz
+			if (d2 >= outer * outer) continue
+
+			const d = Math.sqrt(d2)
+			if (d <= 0) continue
+
+			const fadeOut = Math.min(1, (outer - d) / (outer - core))
+			const fadeIn = Math.min(1, d / core)
+			const s = (pull * fadeOut * fadeIn) / d
+			ax += dx * s
+			ay += dy * s
+			az += dz * s
+		}
+
+		// Cap the total pull at unit length, so a boid near several pulling
+		// obstacles is nudged, not dragged, and alignment still wins.
+		const mag = Math.sqrt(ax * ax + ay * ay + az * az)
+		if (mag > 1) {
+			ax /= mag
+			ay /= mag
+			az /= mag
+		}
+
+		return [ax, ay, az]
 	}
 
 	/**

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte'
 	import { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
 	import { observe, T, useTask } from '@threlte/core/webgpu'
 	import {
@@ -43,7 +44,7 @@
 		})
 	)
 
-	positions = new Float32Array(segments * 3)
+	positions = new Float32Array(untrack(() => segments) * 3)
 
 	const rigidBodies = $state<RapierRigidBody[]>([])
 
@@ -53,8 +54,8 @@
 	})
 
 	const objects = $state<Object3D[]>([])
-	const start = new Vector3().fromArray(ropeStart)
-	const end = new Vector3().fromArray(ropeEnd)
+	const start = new Vector3().fromArray(untrack(() => ropeStart))
+	const end = new Vector3().fromArray(untrack(() => ropeEnd))
 
 	const getIntialRigidBodyPosition = (index: number) => {
 		const t = index / (segments - 1)

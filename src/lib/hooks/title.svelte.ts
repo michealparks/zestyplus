@@ -8,7 +8,7 @@ export const provideDocumentTitle = () => {
 
 		const pattern1 = () => {
 			const last = title1.pop()
-			title1.unshift(last!)
+			if (last) title1.unshift(last)
 			document.title = title1.join('')
 		}
 

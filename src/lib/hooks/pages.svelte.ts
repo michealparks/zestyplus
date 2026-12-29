@@ -1,4 +1,6 @@
 import { afterNavigate, goto, onNavigate, preloadCode } from '$app/navigation'
+import { resolve } from '$app/paths'
+import type { RouteId } from '$app/types'
 import { shuffle } from '../array'
 import { modules } from '../../modules'
 import omit from '../excludePages'
@@ -28,12 +30,12 @@ const getAdjacentRoute = (pathname: string, direction: 1 | -1) => {
 				: pages.length - 1
 			: (currentIndex + direction + pages.length) % pages.length
 
-	return `/is/${pages[nextIndex]}`
+	return `/is/${pages[nextIndex]}` as RouteId
 }
 
 export const transitionPage = (direction: 1 | -1) => {
 	const route = getAdjacentRoute(window.location.pathname, direction)
-	if (route) goto(route)
+	if (route) goto(resolve(route))
 }
 
 export const useSchedulePageCycle = () => {

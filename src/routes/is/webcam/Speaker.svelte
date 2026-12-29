@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ComponentProps } from 'svelte'
 	import type { Props } from '@threlte/core/webgpu'
 	import type { Group } from 'three/webgpu'
 	import { MathUtils } from 'three/webgpu'
@@ -6,12 +7,15 @@
 	import { Edges } from '@threlte/extras/webgpu'
 	import { quartIn, quartOut } from 'svelte/easing'
 	import { Tween } from 'svelte/motion'
+	import SoundArcs from './SoundArcs.svelte'
+	import { theme } from './theme'
 
 	export type SpeakerProps = Props<Group> & {
 		volume?: number
+		arcs: ComponentProps<typeof SoundArcs>
 	}
 
-	let { volume = 0, ...rest }: SpeakerProps = $props()
+	let { volume = 0, arcs, ...rest }: SpeakerProps = $props()
 
 	let jumpOffsetY = new Tween(0)
 	let jumpRotationX = new Tween(0)
@@ -65,6 +69,11 @@
 </script>
 
 <T.Group {...rest}>
+	<!-- Level with the cone -->
+	<T.Group position.y={1.76}>
+		<SoundArcs {...arcs} />
+	</T.Group>
+
 	<T.Group
 		position.y={jumpOffsetY.current}
 		rotation.z={MathUtils.DEG2RAD * jumpRotationZ.current}
@@ -78,9 +87,9 @@
 			scale={0.5}
 		>
 			<T.BoxGeometry args={[3, 5, 3]} />
-			<T.MeshStandardMaterial color="#eedbcb" />
+			<T.MeshStandardMaterial color={theme.speaker} />
 			<Edges
-				color="black"
+				color={theme.outline}
 				scale={1.001}
 			/>
 
@@ -94,10 +103,10 @@
 				<T.ConeGeometry args={[1, 1, 64]} />
 				<T.MeshStandardMaterial
 					flatShading
-					color="#111111"
+					color={theme.cone}
 				/>
 				<Edges
-					color="black"
+					color={theme.outline}
 					scale={1.001}
 					thresholdAngle={20}
 				/>

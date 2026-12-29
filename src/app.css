@@ -3,8 +3,13 @@
 @import '@skeletonlabs/skeleton-svelte';
 @import '@skeletonlabs/skeleton/themes/vintage';
 
+/* Skeleton 5 paints html with its theme's root colour, which stops body's
+   background from filling the page, so html needs the black too. */
+html,
 body {
 	background-color: black;
-	color: white;
 }
 
+body {
+	color: white;
+}

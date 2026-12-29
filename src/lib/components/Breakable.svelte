@@ -24,6 +24,7 @@
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte'
 	import type { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
 
 	interface Props {
@@ -51,16 +52,28 @@
 	let debris: Object3D[] = $state([])
 
 	// last recorded velocities at the moment the piece breaks
-	let breakVelocity: Vector3Tuple | undefined = velocity
-	let breakAngularVelocity: Vector3Tuple | undefined = angularVelocity
+	let breakVelocity = $state.raw<Vector3Tuple | undefined>(
+		untrack(() => velocity)
+	)
+	let breakAngularVelocity = $state.raw<Vector3Tuple | undefined>(
+		untrack(() => angularVelocity)
+	)
 
 	// handle to the current Rapier rigid body
 	let rigidBody: RapierRigidBody | undefined
 
-	if (depth === 0) {
-		// same as before: only prepare the root piece
-		breaker.prepareBreakableObject(mesh, 1, new Vector3(), new Vector3(), true)
-	}
+	// only prepare the root piece, once, from the initial props
+	untrack(() => {
+		if (depth === 0) {
+			breaker.prepareBreakableObject(
+				mesh,
+				1,
+				new Vector3(),
+				new Vector3(),
+				true
+			)
+		}
+	})
 
 	let impactV: Vector3 | undefined
 	let impactN: Vector3 | undefined

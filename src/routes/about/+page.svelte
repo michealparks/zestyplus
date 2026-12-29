@@ -44,28 +44,52 @@
 				Emojis by <a
 					class="code"
 					href="https://emojikitchen.dev/"
-					target="_blank">Emoji Kitchen</a
+					target="_blank"
 				>
+					Emoji Kitchen
+				</a>
 			</div>
 			<div>
 				Hot dog model by <a
 					class="code"
 					href="https://skfb.ly/oqMWM"
-					target="_blank">TadenStar</a
+					target="_blank"
 				>
+					TadenStar
+				</a>
+			</div>
+			<div>
+				"Old Television" model by <a
+					class="code"
+					href="https://sketchfab.com/3d-models/old-television-86c2567eddd0460cb3127be05cc66450"
+					target="_blank"
+				>
+					Nathan Sioui
+				</a>
+				(<a
+					class="code"
+					href="https://creativecommons.org/licenses/by/4.0/"
+					target="_blank"
+				>
+					CC BY 4.0
+				</a>)
 			</div>
 			<div>
 				Powered by <a
 					class="code"
 					target="_blank"
-					href="https://svelte.dev">Svelte</a
+					href="https://svelte.dev"
 				>
+					Svelte
+				</a>
 				and
 				<a
 					class="code"
 					target="_blank"
-					href="https://threlte.xyz">Threlte</a
+					href="https://threlte.xyz"
 				>
+					Threlte
+				</a>
 			</div>
 		</div>
 	</div>

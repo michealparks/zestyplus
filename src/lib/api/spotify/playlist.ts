@@ -1,8 +1,16 @@
 import { fetchAuthCode } from './auth.svelte'
 import { token } from './token'
 
+export interface PlaylistDetails {
+	tracks: {
+		items: { track: { name: string; duration_ms: number } }[]
+	}
+}
+
 // https://api.spotify.com/v1/playlists/{playlist_id}
-export const fetchPlaylistDetails = async (playlistID: string) => {
+export const fetchPlaylistDetails = async (
+	playlistID: string
+): Promise<PlaylistDetails | undefined> => {
 	const url = `https://api.spotify.com/v1/playlists/${playlistID}`
 
 	try {

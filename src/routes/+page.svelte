@@ -1,12 +1,5 @@
 <script lang="ts">
-	const musicIcons = [
-		'boom',
-		'confetti',
-		'dance',
-		'explode',
-		'sax',
-		'tornado',
-	] as const
+	import { resolve } from '$app/paths'
 </script>
 
 <div
@@ -48,9 +41,9 @@
 				src="/explode.png"
 			/>
 			<p class="w-36">
-				zesty.plus is a <br /><strong class="text-primary-500"
-					>music visualizer</strong
-				>
+				zesty.plus is a <br /><strong class="text-primary-500">
+					music visualizer
+				</strong>
 			</p>
 		</div>
 
@@ -61,9 +54,9 @@
 				src="/mic.png"
 			/>
 			<p class="w-40">
-				it will request <strong class="text-tertiary-500"
-					>microphone access</strong
-				>
+				it will request <strong class="text-tertiary-500">
+					microphone access
+				</strong>
 			</p>
 		</div>
 
@@ -82,13 +75,13 @@
 	<div class="flex gap-2">
 		<a
 			class="btn preset-outlined-primary-500 text-primary-500 flex items-center gap-1 bg-linear-to-br"
-			href="/is/lines"
+			href={resolve('/is/lines')}
 		>
 			<span class="text-xs">get zesty</span> 🤌
 		</a>
 		<a
 			class="btn preset-outlined-primary-500 text-primary-500 flex items-center gap-1 bg-linear-to-br"
-			href="/about"
+			href={resolve('/about')}
 		>
 			<span class="text-xs">what the zest?</span> 🧐
 		</a>

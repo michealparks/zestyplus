@@ -12,14 +12,13 @@
 	import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { shiftAndAddVector } from '../../../lib/array'
-	import { hueShift } from '$lib/color'
-	import { useAnalyser } from '$lib'
-	import { fade } from '$lib/transitions'
-	import Reflection from '$lib/components/Reflection.svelte'
+	import { hueShift } from '#lib/color.js'
+	import { useAnalyser } from '#lib'
+	import { fade } from '#lib/transitions.js'
+	import Reflection from '#lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
-	const { camera, scene, renderer, renderMode, size } =
-		useThrelte()
+	const { camera, scene, renderer, renderMode, size } = useThrelte()
 
 	const postProcessing = new RenderPipeline(renderer)
 
@@ -31,9 +30,19 @@
 		postProcessing.outputNode = toonOutlinePass(scene, $camera)
 	})
 
+	// Render through the toon outline pass instead of the default render.
+	$effect(() => {
+		renderMode.set('manual')
+		return () => renderMode.set('always')
+	})
 
+	useTask(() => {
+		postProcessing.render()
+	})
 
 	let numLines = 60
+	/** Opacity of a line with no audio on its band. */
+	const minOpacity = 0.35
 	let lineLength = 350
 	let grid = $state<Mesh>()
 
@@ -84,21 +93,19 @@
 			const line = lines[i]
 			const dir = i % 2 === 0 ? 1 : -1
 
-			const x = Math.sin(performance.now() / 300 + i) * 10 * dir
+			const x = analyser.log01[i * 2] * 20 * dir
 
 			shiftAndAddVector(line.positions, x, i / 5, z - 10)
 			line.geometry.setPositions(line.positions)
-			line.material.opacity = 1
-		}
-	})
-
-	let dbgT = 0
-	useTask((delta) => {
-		dbgT += delta
-		if (dbgT > 1) {
-			dbgT = 0
-			const c = camera.current
-			const l = lines[12]; console.warn('DBG2', l.material.color.getHexString(), l.material.opacity, l.material.transparent, l.material.linewidth, l.geometry.instanceCount, l.geometry.boundingSphere?.center.toArray().map((n) => n.toFixed(1)).join(','), l.geometry.boundingSphere?.radius.toFixed(1), l.positions.slice(0, 6).join(','), l.line.frustumCulled); console.warn('DBG', c.type, c.uuid.slice(0, 4), c.position.toArray().map((n) => n.toFixed(1)).join(','), 'children', scene.children.length, 'line0', lines[12].line.parent?.type, lines[12].line.material?.type, lines[12].line.geometry?.type, lines[12].line.visible, renderMode.current)
+			// Never fully fade out, and lift typical music levels (which sit well
+			// under 0.3) with a square-root curve so the lines stay readable.
+			const level = Math.min(1, Math.abs(x / 20))
+			const targetOpacity = minOpacity + (1 - minOpacity) * Math.sqrt(level)
+			line.material.opacity = MathUtils.lerp(
+				line.material.opacity,
+				targetOpacity,
+				0.1
+			)
 		}
 	})
 

@@ -10,7 +10,7 @@
 		Fn,
 	} from 'three/tsl'
 	import { hashBlur } from 'three/addons/tsl/display/hashBlur.js'
-	import { MeshStandardNodeMaterial } from 'three/webgpu'
+	import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
 
 	const { scene } = useThrelte()
 
@@ -40,7 +40,7 @@
 			const mask = reflectionDepth.sample(uv)
 
 			return vec4(sample.rgb, sample.a.mul(mask.r))
-		}, reflection.uvNode)
+		}, reflection.uvNode as Node<'vec2'>)
 
 		// blur the reflection
 		const reflectionBlurred = hashBlur(maskReflection, radiusRange, {

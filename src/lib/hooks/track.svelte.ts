@@ -1,10 +1,10 @@
 import { getContext, setContext } from 'svelte'
-import { useSpotify } from '$lib/api/spotify/auth.svelte'
+import { useSpotify } from '#lib/api/spotify/auth.svelte.js'
 import {
 	type TrackInfo,
 	fetchCurrentlyPlayingTrack,
-} from '$lib/api/spotify/track'
-import { fetchPlaylistDetails } from '$lib/api/spotify/playlist'
+} from '#lib/api/spotify/track.js'
+import { fetchPlaylistDetails } from '#lib/api/spotify/playlist.js'
 
 interface Context {
 	current: TrackInfo | undefined
@@ -33,11 +33,6 @@ export const provideTrack = () => {
 		}
 
 		if (current.context?.type === 'playlist') {
-			const id = current.context.uri.split(':').at(-1)
-
-			if (id !== playlistID) {
-				playlistID
-			}
 			playlistID = current.context.uri.split(':').at(-1)
 		}
 
@@ -61,6 +56,8 @@ export const provideTrack = () => {
 		$effect(() => {
 			if (playlistID) {
 				fetchPlaylistDetails(playlistID).then((playlist) => {
+					if (!playlist) return
+
 					let elapsed = 0
 
 					const results = []

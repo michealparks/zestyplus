@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { useSpotify } from '$lib/api/spotify/auth.svelte'
+	import { useSpotify } from '#lib/api/spotify/auth.svelte.js'
 
 	const spotify = useSpotify()
 </script>

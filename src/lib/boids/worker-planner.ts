@@ -67,14 +67,17 @@ export class BoidsWorkerPlanner {
 			cohesionWeight: this.boidsController.cohesionWeight,
 			separationWeight: this.boidsController.separationWeight,
 			maxEntitySpeed: this.boidsController.maxEntitySpeed,
+			attractWeight: this.boidsController.attractWeight,
+			obstaclePulls: this.boidsController.obstaclePulls,
 		}
 
 		const len = this.boidsController.getFlockEntities().length
 		const increaseAmount = Math.round(len / this.workerCount)
 		this.workers.forEach((worker, index) => {
 			const start = index * increaseAmount
+			// `end` is exclusive.
 			const end =
-				index == this.workerCount - 1 ? len : (index + 1) * increaseAmount - 1
+				index == this.workerCount - 1 ? len : (index + 1) * increaseAmount
 			worker.postMessage({ action: 'iterate', start, end, config })
 		})
 	}

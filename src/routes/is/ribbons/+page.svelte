@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { T, useTask } from '@threlte/core/webgpu'
 	import { OrbitControls } from '@threlte/extras/webgpu'
-	import { useAnalyser } from '$lib'
+	import { useAnalyser } from '#lib'
 
 	import Ribbon from './Ribbon.svelte'
 

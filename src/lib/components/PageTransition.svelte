@@ -1,41 +1,19 @@
 <script lang="ts">
 	import { onNavigate } from '$app/navigation'
-	import { Keybindings, useKeybinding } from '$lib/hooks/keybindings.svelte'
-	import { transitionPage } from '$lib/hooks/pages.svelte'
+	import { Keybindings, useKeybinding } from '#lib/hooks/keybindings.svelte.js'
+	import { transitionPage } from '#lib/hooks/pages.svelte.js'
+	import { coverScene, revealScene } from '#lib/hooks/curtain.svelte.js'
 
+	// Fade the current scene out before the route changes; the scene fades
+	// back in once the new route has loaded and rendered (see Scene.svelte).
 	onNavigate((navigation) => {
-		if (!document.startViewTransition) return
-
-		return new Promise((resolve) => {
-			document.startViewTransition(async () => {
-				resolve()
-				await navigation.complete
-			})
-		})
+		if (navigation.to?.url.pathname === navigation.from?.url.pathname) return
+		// If the navigation fails after the curtain drops, don't leave the
+		// old scene blacked out.
+		navigation.complete.catch(revealScene)
+		return coverScene()
 	})
 
 	useKeybinding(Keybindings.PreviousPage, () => transitionPage(-1))
 	useKeybinding(Keybindings.NextPage, () => transitionPage(+1))
 </script>
-
-<style>
-	@keyframes fade-in {
-		from {
-			opacity: 0;
-		}
-	}
-
-	@keyframes fade-out {
-		to {
-			opacity: 0;
-		}
-	}
-
-	:root::view-transition-old(root) {
-		animation: 2s cubic-bezier(0.4, 0, 1, 1) both fade-out;
-	}
-
-	:root::view-transition-new(root) {
-		animation: 2s cubic-bezier(0, 0, 0.2, 1) 90ms both fade-in;
-	}
-</style>

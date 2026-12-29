@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { provideWebcamTexture } from '$lib/hooks/useWebcamTexture.svelte'
+	import { provideWebcamTexture } from '#lib/hooks/useWebcamTexture.svelte.js'
 	import { T, useTask } from '@threlte/core/webgpu'
-	import { createShader } from './shader'
+	import { createShader } from './shader.svelte.js'
 	import { Mesh, DoubleSide } from 'three/webgpu'
-	import Lightformer from '$lib/components/Lightformer.svelte'
+	import Lightformer from '#lib/components/Lightformer.svelte'
 	import { OrbitControls, Edges } from '@threlte/extras/webgpu'
 	import Speaker from './Speaker.svelte'
-	import { useAnalyser } from '$lib'
+	import { useAnalyser } from '#lib'
+	import { theme } from './theme'
 
 	const webcam = provideWebcamTexture()
 	const analyser = useAnalyser()
@@ -55,9 +56,9 @@
 	<T.BoxGeometry args={[2.8, 0.3, 2.3]} />
 	<T.MeshStandardMaterial
 		roughness={0.5}
-		color="#bbb"
+		color={theme.turntable}
 	/>
-	<Edges color="black" />
+	<Edges color={theme.outline} />
 
 	<T
 		is={needleShoulder}
@@ -70,9 +71,9 @@
 		receiveShadow
 	>
 		<T.CylinderGeometry args={[0.1, 0.1, 0.15]} />
-		<T.MeshStandardMaterial />
+		<T.MeshStandardMaterial color={theme.arm} />
 		<Edges
-			color="black"
+			color={theme.outline}
 			thresholdAngle={80}
 		/>
 
@@ -83,9 +84,9 @@
 			receiveShadow
 		>
 			<T.CylinderGeometry args={[0.05, 0.05, 1.5]} />
-			<T.MeshStandardMaterial />
+			<T.MeshStandardMaterial color={theme.arm} />
 			<Edges
-				color="black"
+				color={theme.outline}
 				thresholdAngle={80}
 			/>
 		</T.Mesh>
@@ -105,7 +106,7 @@
 			color="red"
 		/>
 		<Edges
-			color="black"
+			color={theme.outline}
 			thresholdAngle={80}
 		/>
 
@@ -117,9 +118,9 @@
 			<T.MeshStandardMaterial
 				roughness={0.5}
 				side={DoubleSide}
-				color="#bbb"
+				color={theme.label}
 			/>
-			<Edges color="black" />
+			<Edges color={theme.outline} />
 		</T.Mesh>
 	</T>
 </T.Mesh>
@@ -129,17 +130,22 @@
 	receiveShadow
 >
 	<T.PlaneGeometry args={[100, 100]} />
-	<T.MeshStandardMaterial roughness={0.5} />
+	<T.MeshStandardMaterial
+		roughness={0.5}
+		color={theme.floor}
+	/>
 </T.Mesh>
 
 <Speaker
 	volume={volume1}
+	arcs={{ range: [40, 600], drum: 'kick' }}
 	position={[-3, 0, 0]}
 	rotation.y={Math.PI / 8}
 />
 
 <Speaker
 	volume={volume2}
+	arcs={{ range: [600, 12_000], drum: 'snare' }}
 	position={[3, 0, 0]}
 	rotation.y={-Math.PI / 8}
 />

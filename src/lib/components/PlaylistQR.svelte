@@ -1,6 +1,6 @@
 <script lang="ts">
 	import QrCreator from 'qr-creator'
-	import { useTrack } from '$lib/hooks/track.svelte'
+	import { useTrack } from '#lib/hooks/track.svelte.js'
 
 	const track = useTrack()
 

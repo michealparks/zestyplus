@@ -1,34 +1,122 @@
 <script lang="ts">
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
-	import { useGltf, Float } from '@threlte/extras/webgpu'
-	import { Group, Fog, RectAreaLightNode, Object3D } from 'three/webgpu'
+	import { useGltf, useSuspense, Float } from '@threlte/extras/webgpu'
+	import {
+		Group,
+		Fog,
+		RectAreaLightNode,
+		Object3D,
+		Euler,
+		Matrix4,
+		Quaternion,
+		Vector3,
+		RenderPipeline,
+	} from 'three/webgpu'
+	import {
+		emissive,
+		mix,
+		mrt,
+		normalView,
+		output,
+		pass,
+		uniform,
+	} from 'three/tsl'
+	import { ao } from 'three/addons/tsl/display/GTAONode.js'
+	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 	import { RectAreaLightHelper } from 'three/addons/helpers/RectAreaLightHelper.js'
 	import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js'
-	import { useAnalyser } from '$lib'
+	import { useAnalyser } from '#lib'
 	import Stars from './stars.svelte'
+	import {
+		addTrackside,
+		carWindow,
+		contactWireHeight,
+		createWire,
+		dressTrack,
+		dressTrain,
+		groundMaterial,
+		headWindow,
+		messengerWireHeight,
+		moonPosition,
+		trackLength,
+	} from './materials'
 
 	RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init())
 
 	let debug = false
 
 	const analyser = useAnalyser()
-	const { scene } = useThrelte()
+	const { scene, camera, renderer, autoRender, renderStage } = useThrelte()
+
+	// Render through a pipeline that adds bloom to the glowing windows and
+	// contact shadows where things meet, instead of the default render.
+	autoRender.set(false)
+	$effect(() => () => autoRender.set(true))
+
+	const pipeline = new RenderPipeline(renderer)
+	$effect(() => () => pipeline.dispose())
+
+	/** How dark the contact shadows get, from 0 (none) to 1. */
+	const occlusionStrength = 0.8
+
+	$effect(() => {
+		const scenePass = pass(scene, $camera)
+		scenePass.setMRT(mrt({ output, emissive, normal: normalView }))
+
+		const sceneColor = scenePass.getTextureNode('output')
+		const glow = scenePass.getTextureNode('emissive')
+
+		const aoPass = ao(
+			scenePass.getTextureNode('depth'),
+			scenePass.getTextureNode('normal'),
+			$camera
+		)
+		aoPass.resolutionScale = 0.5
+		aoPass.radius.value = 0.5
+		const occlusion = aoPass.getTextureNode().r
+
+		const bloomPass = bloom(glow, 1.2, 0.5, 0)
+
+		pipeline.outputNode = sceneColor
+			.mul(mix(1, occlusion, occlusionStrength))
+			.add(bloomPass)
+		pipeline.needsUpdate = true
+
+		return () => {
+			aoPass.dispose()
+			bloomPass.dispose()
+			scenePass.dispose()
+		}
+	})
+
+	useTask(() => pipeline.render(), { stage: renderStage })
+
+	const fogFar = 150
+	/**
+	 * Nothing past the fog can be seen, so don't draw it: without this, the
+	 * hundreds of trees strung out behind the train are all drawn.
+	 */
+	const cameraFar = 250
 
 	$effect(() => {
 		scene.fog = new Fog('black')
-		scene.fog.near = 100
-		scene.fog.far = 180
+		// Close enough that the tail of the train and the far track fade out.
+		scene.fog.near = 40
+		scene.fog.far = fogFar
 		return () => (scene.fog = null)
 	})
 
 	const trainRoot = new Group()
+	/** The cars, which sway together rather than each on its own. */
+	const trainBody = new Group()
 	const spotLightTarget = new Group()
 	const directionalLightTarget = new Group()
 
-	const trainHeadGLTF = useGltf('/glb/HighSpeed_Front.glb')
-	const trainCarGLTF = useGltf('/glb/HighSpeed_Wagon.glb')
-	const trackGLTF = useGltf('/glb/RailwayTrack_Straight.glb')
-	const tree1GLTF = useGltf('/glb/Tree_1.glb')
+	const suspend = useSuspense()
+	const trainHeadGLTF = suspend(useGltf('/glb/HighSpeed_Front.glb'))
+	const trainCarGLTF = suspend(useGltf('/glb/HighSpeed_Wagon.glb'))
+	const trackGLTF = suspend(useGltf('/glb/RailwayTrack_Straight.glb'))
+	const tree1GLTF = suspend(useGltf('/glb/Tree_1.glb'))
 
 	const trainHead = $derived($trainHeadGLTF?.scene)
 	const trainCar = $derived($trainCarGLTF?.scene)
@@ -49,6 +137,9 @@
 			? Array.from({ length: numCars }).map(() => trainCar.clone())
 			: undefined
 	)
+
+	/** How brightly each car's windows glow; the head is first. */
+	const windowGlow = Array.from({ length: numCars + 1 }, () => uniform(0))
 	const trees1 = $derived(
 		tree1
 			? Array.from({ length: numTrees }).map(() => tree1.clone())
@@ -56,7 +147,7 @@
 	)
 
 	let currentIndex = 0
-	let currentPosition = -18
+	let currentPosition = -trackLength
 
 	let treeCurrentIndex = 0
 	let treeCurrentPosition = -32
@@ -90,37 +181,98 @@
 			tree.position.z = -dist // -z = toward camera
 		}
 
-		tree.scale.setScalar(Math.random() * 0.25 + 0.75)
-		tree.rotation.y = Math.random() * 2 * Math.PI
+		shapeTree(tree)
+	}
+
+	const randomBetween = (min: number, max: number) =>
+		min + Math.random() * (max - min)
+
+	const treeEuler = new Euler()
+	const treeQuaternion = new Quaternion()
+	const treeScale = new Vector3()
+	const treeShear = new Matrix4()
+
+	/**
+	 * Gives each tree its own shape without copying the shared geometry: a
+	 * size that's mostly modest with the odd big one, its own height and
+	 * girth, a slight lean, and a shear that pushes the crown off-centre from
+	 * the trunk's base.
+	 */
+	const shapeTree = (tree: Object3D) => {
+		const size = 0.6 + Math.pow(Math.random(), 1.5) * 0.9
+		treeScale.set(
+			size * randomBetween(0.8, 1.2),
+			size * randomBetween(0.8, 1.4),
+			size * randomBetween(0.8, 1.2)
+		)
+
+		treeEuler.set(
+			randomBetween(-0.08, 0.08),
+			Math.random() * Math.PI * 2,
+			randomBetween(-0.08, 0.08)
+		)
+		treeQuaternion.setFromEuler(treeEuler)
+
+		// Shift x and z in proportion to height, so the trunk bends one way.
+		treeShear.makeShear(
+			0,
+			0,
+			randomBetween(-0.25, 0.25),
+			randomBetween(-0.25, 0.25),
+			0,
+			0
+		)
+
+		// Trees don't move once placed, so set their matrix directly.
+		tree.matrixAutoUpdate = false
+		tree.matrix
+			.compose(tree.position, treeQuaternion, treeScale)
+			.multiply(treeShear)
+		tree.matrixWorldNeedsUpdate = true
 	}
 
 	$effect(() => {
-		trainHead?.traverse(setCastShadow)
-	})
-
-	$effect(() => {
-		if (trainCars) {
-			let i = 11.5
-			for (const car of trainCars) {
-				car.position.x = i
-				i += 11.5
-
-				car.traverse(setCastShadow)
-			}
+		if (trainHead) {
+			dressTrain(trainHead, windowGlow[0], headWindow)
+			trainHead.traverse(setCastShadow)
 		}
 	})
 
+	const carSpacing = 11.5
+
+	$effect(() => {
+		if (trainCars) {
+			trainCars.forEach((car, index) => {
+				car.position.x = (index + 1) * carSpacing
+				dressTrain(car, windowGlow[index + 1], carWindow)
+				car.traverse(setCastShadow)
+			})
+		}
+	})
+
+	/** Moves a track piece, showing its mast on every other piece. */
+	const placeTrack = (track: Object3D, x: number) => {
+		track.position.x = x
+		const mast = track.userData.mast as Object3D | undefined
+		if (mast) {
+			mast.visible = Math.abs(Math.round(x / trackLength)) % 2 === 0
+		}
+	}
+
 	$effect(() => {
 		if (tracks) {
-			let i = -18
+			let i = -trackLength
 			for (const track of tracks) {
-				track.position.x = i
-				i += 18
-
+				dressTrack(track)
 				track.traverse(setCastShadow)
+				track.userData.mast ??= addTrackside(track)
+
+				placeTrack(track, i)
+				i += trackLength
 			}
 
 			currentIndex = tracks.length
+			currentPosition = -trackLength
 		}
 	})
 
@@ -141,11 +293,24 @@
 	})
 
 	const bufferSpace = 10
+	/** How far ahead of the train the track is laid. */
+	const trackLookahead = 40
 	const trainSpeed = 50
+
+	let elapsed = 0
 
 	useTask((dt) => {
 		trainRoot.position.x -= dt * trainSpeed
+
+		// A slow shared roll and a fine rumble, instead of each car floating.
+		elapsed += dt
+		trainBody.rotation.x =
+			Math.sin(elapsed * 1.7) * 0.005 + Math.sin(elapsed * 4.3) * 0.0015
+		trainBody.position.y = railTop + Math.sin(elapsed * 23) * 0.002
 	})
+
+	/** Height of the rail tops, which the wheels sit on. */
+	const railTop = 0.07
 
 	useTask(() => {
 		if (!tracks) {
@@ -154,11 +319,11 @@
 
 		const { x } = trainRoot.position
 
-		if (x < currentPosition + bufferSpace) {
+		if (x < currentPosition + trackLookahead) {
 			currentIndex -= 1
-			currentPosition -= 18
+			currentPosition -= trackLength
 
-			tracks[currentIndex].position.x = currentPosition
+			placeTrack(tracks[currentIndex], currentPosition)
 
 			if (currentIndex === 0) {
 				currentIndex = tracks.length
@@ -190,33 +355,91 @@
 		Array.from({ length: numCars + 1 }).fill(0) as number[]
 	)
 
+	// Each car's window follows its own band, log-spaced from bass at the front
+	// to treble at the back.
+	const windowLowHz = 60
+	const windowHighHz = 8000
+	const windowHz = loudness.map(
+		(_, i) =>
+			windowLowHz *
+			Math.pow(windowHighHz / windowLowHz, i / (loudness.length - 1))
+	)
+
+	/** How brightly the windows glow in silence, and at full volume. */
+	const glowFloor = 0.15
+	const glowRange = 2.5
+
 	useTask(() => {
-		for (let i = 0, j = 0, l = loudness.length; i < l; i += 1, j += 2) {
-			loudness[i] = analyser.spectrum01[j]
+		for (let i = 0, l = loudness.length; i < l; i += 1) {
+			loudness[i] = analyser.sampleHz(windowHz[i])
+			windowGlow[i].value = glowFloor + glowRange * loudness[i]
 		}
 	})
+
+	/** Window light at full volume: the windows are the scene's main light. */
+	const windowIntensity = 250
+
+	/** Centre and length of each car's window band, along the train. */
+	const windowSpans = loudness.map((_, index) => {
+		const { min, max } = index === 0 ? headWindow : carWindow
+		return { x: index * carSpacing + (min + max) / 2, width: max - min }
+	})
+
+	/**
+	 * Area lights are expensive per pixel, so each one covers a pair of cars
+	 * and follows the average of their bands. The glass still glows per car.
+	 */
+	const lightSpans = Array.from(
+		{ length: Math.ceil(windowSpans.length / 2) },
+		(_, i) => {
+			const first = i * 2
+			const last = Math.min(first + 1, windowSpans.length - 1)
+			const start = windowSpans[first].x - windowSpans[first].width / 2
+			const end = windowSpans[last].x + windowSpans[last].width / 2
+			return { first, last, x: (start + end) / 2, width: end - start }
+		}
+	)
+
+	/** Height of the middle of the windows, and their height. */
+	const windowY = railTop + 1.11
+	const windowHeight = 0.4
+
+	/** The wires run from ahead of the train to past its tail. */
+	const wireStart = -trackLookahead
+	const wireLength = 280
 </script>
 
 <T is={trainRoot}>
-	<T.Mesh position={[0, -0.2, 0]}>
+	<T.Mesh
+		position={[0, -0.2, 0]}
+		receiveShadow
+		material={groundMaterial}
+	>
 		<T.CylinderGeometry args={[900, 900, 0.1]} />
-		<T.MeshStandardMaterial
-			color="#111"
-			fog={false}
-		/>
 	</T.Mesh>
 
 	<Stars />
 
-	{#each { length: numCars + 1 }, index}
+	<!-- Overhead wires. They move with the train, but look the same anywhere. -->
+	{#each [{ y: contactWireHeight, radius: 0.012 }, { y: messengerWireHeight, radius: 0.016 }] as wire (wire.y)}
+		<T
+			is={createWire(wire.radius, wireLength)}
+			position={[wireStart + wireLength / 2, wire.y, 0]}
+		/>
+	{/each}
+
+	<!-- Each window shines out of the train, onto the ground and trees. -->
+	{#each lightSpans as span, index (index)}
 		<T.RectAreaLight
-			width={6.8}
-			height={0.3}
-			color="#FFD700"
-			intensity={75 * loudness[index]}
-			position={[0.75 + index * 11.3, 1, 1.02]}
+			width={span.width}
+			height={windowHeight}
+			color="#FFC46B"
+			intensity={windowIntensity *
+				(loudness[span.first] + loudness[span.last]) *
+				0.5}
+			position={[span.x, windowY, 1.02]}
 			oncreate={(ref) => {
-				ref.lookAt(0.75 + index * 11.3, 1, -2)
+				ref.lookAt(span.x, windowY - 0.6, 4)
 			}}
 		>
 			{#snippet children({ ref })}
@@ -230,23 +453,26 @@
 		</T.RectAreaLight>
 	{/each}
 
-	<T.AmbientLight intensity={0.2} />
+	<!-- Low fill and a soft moon, so the windows do most of the lighting. -->
+	<T.AmbientLight intensity={0.08} />
 
 	<T
 		is={directionalLightTarget}
 		position={[0, 1, 0]}
 	/>
 	<T.DirectionalLight
-		intensity={1}
+		intensity={0.6}
 		castShadow
-		color="#FFF8DE"
-		position={[-5, 8, 5]}
+		color="#C8D2F0"
+		position={moonPosition.toArray()}
 		shadow.camera.left={-50}
 		shadow.camera.right={50}
 		shadow.camera.top={50}
 		shadow.camera.bottom={-50}
-		shadow.mapSize.width={8192}
-		shadow.mapSize.height={8192}
+		shadow.mapSize.width={4096}
+		shadow.mapSize.height={4096}
+		shadow.bias={-0.0005}
+		shadow.normalBias={0.03}
 		target={directionalLightTarget}
 	>
 		{#snippet children({ ref })}
@@ -277,10 +503,12 @@
 	/>
 	<T.SpotLight
 		castShadow
+		shadow.bias={-0.0005}
+		shadow.normalBias={0.02}
 		color="#FFD700"
 		penumbra={0.9}
 		position={[-5, 1, 0]}
-		intensity={20}
+		intensity={6}
 		angle={Math.PI / 4}
 		target={spotLightTarget}
 	>
@@ -309,6 +537,7 @@
 	>
 		<T.PerspectiveCamera
 			makeDefault
+			far={cameraFar}
 			position={[-15, 5, 15]}
 			oncreate={(ref) => {
 				ref.lookAt(0, 0, 0)
@@ -316,22 +545,20 @@
 		></T.PerspectiveCamera>
 	</Float>
 
-	{#if trainHead}
-		<T is={trainHead} />
-	{/if}
+	<T
+		is={trainBody}
+		position.y={railTop}
+	>
+		{#if trainHead}
+			<T is={trainHead} />
+		{/if}
 
-	{#if trainCars}
-		{#each trainCars as trainCar (trainCar.uuid)}
-			<Float
-				floatIntensity={0.01}
-				speed={50}
-				rotationIntensity={0.001}
-				rotationSpeed={20}
-			>
-				<T is={trainCar}></T>
-			</Float>
-		{/each}
-	{/if}
+		{#if trainCars}
+			{#each trainCars as trainCar (trainCar.uuid)}
+				<T is={trainCar} />
+			{/each}
+		{/if}
+	</T>
 </T>
 
 {#if tracks}

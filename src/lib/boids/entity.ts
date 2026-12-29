@@ -20,7 +20,7 @@ export class Entity {
 	localVelocity = { x: 0, y: 0, z: 0 }
 
 	static FLOCK_ENTITY = 1
-	static OBSTACLE_ENTITY = 1
+	static OBSTACLE_ENTITY = 2
 
 	/**
 	 * Constructor for the Entity class

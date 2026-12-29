@@ -19,11 +19,13 @@ export async function fetch2025Events(): Promise<YearEvent[]> {
 		throw new Error(`Wikipedia fetch failed: ${res.status}`)
 	}
 
-	const data = (await res.json()) as any
+	const data = (await res.json()) as {
+		parse?: { text?: string | { '*'?: string } }
+	}
 
 	// formatversion=2 → parse.text is a string
 	// formatversion=1 → parse.text["*"]
-	const html: string =
+	const html: string | undefined =
 		typeof data?.parse?.text === 'string'
 			? data.parse.text
 			: data?.parse?.text?.['*']
@@ -53,7 +55,7 @@ export function extract2025EventsFromHtml(html: string): YearEvent[] {
 
 	let node = walker.nextNode() as Element | null
 	let inEventsSection = false
-	let events: YearEvent[] = []
+	const events: YearEvent[] = []
 	let currentDate = 'Unknown date'
 
 	while (node) {
@@ -72,7 +74,7 @@ export function extract2025EventsFromHtml(html: string): YearEvent[] {
 				// First try: clean split "date – description"
 				const split = splitDateAndDescription(text)
 
-				if (split.date && split.description) {
+				if (isLikelyDateOnly(split.date) && split.description) {
 					// "October 9 – Something…"
 					currentDate = split.date
 					events.push({
@@ -184,7 +186,7 @@ function extractLeadingDate(
 	text: string
 ): { date: string; rest: string } | null {
 	// Try "Month D ..." first
-	let m =
+	const m =
 		text.match(
 			/^(\w+\s+\d{1,2})(?:\s*[–—\-:]\s*|\s+)(.*)$/ // "October 9 – foo" or "October 9 foo"
 		) ||

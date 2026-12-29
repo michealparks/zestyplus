@@ -11,11 +11,9 @@
 	import { injectPlugin, T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { AutoColliders, RigidBody, useRapier } from '@threlte/rapier'
 
-	import Breakable from '$lib/components/Breakable.svelte'
-	import { useAnalyser } from '$lib'
-	import { lerp } from 'three/src/math/MathUtils.js'
-	import Reflection from '$lib/components/Reflection.svelte'
-	import Lightformer from '$lib/components/Lightformer.svelte'
+	import Breakable from '#lib/components/Breakable.svelte'
+	import { useAnalyser } from '#lib'
+	import Lightformer from '#lib/components/Lightformer.svelte'
 
 	const { scene } = useThrelte()
 	const { world } = useRapier()

@@ -1,7 +1,10 @@
 import { Entity } from './entity'
 import type { BoidsController } from './controller.js'
 import type { BoidsWorkerPlanner } from './worker-planner'
-import { GUI } from 'three/addons/libs/lil-gui.module.min.js'
+import {
+	GUI,
+	type FunctionController,
+} from 'three/addons/libs/lil-gui.module.min.js'
 
 /**
  * @module ControlHelper
@@ -11,8 +14,8 @@ export class ControlHelper {
 	boidsController: BoidsController
 	workerPlanner: BoidsWorkerPlanner
 
-	boidsButton: any
-	obstacleButton: any
+	boidsButton?: FunctionController<ControlHelper, 'addBoids'>
+	obstacleButton?: FunctionController<ControlHelper, 'addObstacles'>
 
 	constructor(
 		boidsController: BoidsController,
@@ -29,8 +32,8 @@ export class ControlHelper {
 		gui.add(this.boidsController, 'separationWeight', 0, 5).name('Separation')
 		gui.add(this.boidsController, 'maxEntitySpeed', 1, 10).name('Max Speed')
 
-		this.boidsButton = gui.add(this, 'addBoids')
-		this.obstacleButton = gui.add(this, 'addObstacles')
+		this.boidsButton = gui.add(this as ControlHelper, 'addBoids')
+		this.obstacleButton = gui.add(this as ControlHelper, 'addObstacles')
 
 		this.updateButtonLabels()
 	}

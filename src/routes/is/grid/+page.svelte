@@ -11,12 +11,11 @@
 	import { toonOutlinePass } from 'three/tsl'
 
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
-	import { useAnalyser, hueShift } from '$lib'
-	import Reflection from '$lib/components/Reflection.svelte'
+	import { useAnalyser, hueShift } from '#lib'
+	import Reflection from '#lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
-	const { renderer, scene, camera, renderMode, size } =
-		useThrelte()
+	const { renderer, scene, camera, renderMode, size } = useThrelte()
 
 	const postProcessing = new RenderPipeline(renderer)
 
@@ -64,18 +63,27 @@
 		mesh.instanceColor.needsUpdate = true
 	}
 
-	useTask(() => {
-		for (let i = 0, l = count * count; i < l; i += 1) {
-			const barHeight = analyser.logSmooth01[i]
+	// Spread the cells across the range where music has energy.
+	const lowHz = 40
+	const highHz = 10_000
+	const hzSpan = Math.log(highHz / lowHz)
 
-			if (barHeight) {
-				mesh.getMatrixAt(i, matrix)
-				matrix.decompose(position, quaternion, scale)
-				position.y = barHeight * 6
-				scale.set(1, position.y * 4 + 1, 1)
-				matrix.compose(position, quaternion, scale)
-				mesh.setMatrixAt(i, matrix)
-			}
+	const cells = count * count
+
+	useTask(() => {
+		for (let i = 0; i < cells; i += 1) {
+			const t = i / (cells - 1)
+			const level = analyser.sampleHz(lowHz * Math.exp(t * hzSpan))
+
+			const barHeight = level
+
+			// Always update, so bars fall back down when their band goes quiet.
+			mesh.getMatrixAt(i, matrix)
+			matrix.decompose(position, quaternion, scale)
+			position.y = barHeight * 6
+			scale.set(1, position.y * 4 + 1, 1)
+			matrix.compose(position, quaternion, scale)
+			mesh.setMatrixAt(i, matrix)
 		}
 		mesh.instanceMatrix.needsUpdate = true
 	})

@@ -2,91 +2,84 @@
 	lang="ts"
 	module
 >
-	import type { AddAxisMap } from './types'
 	import { Vector3 } from 'three'
-
-	const map: AddAxisMap = {
-		x: 'addPlaneX',
-		y: 'addPlaneY',
-		z: 'addPlaneZ',
-	} as const
 
 	const position = new Vector3()
 </script>
 
 <script lang="ts">
-	import { MeshBasicMaterial } from 'three/webgpu'
-	import { T, type Props } from '@threlte/core/webgpu'
+	import { untrack } from 'svelte'
+	import { T, useTask, useThrelte, type Props } from '@threlte/core/webgpu'
+	import { GpuMarchingCubes } from './GpuMarchingCubes'
 	import { MarchingCube } from './MarchingCube'
-	import { MarchingCubes } from 'three/examples/jsm/Addons.js'
 	import { MarchingPlane } from './MarchingPlane'
 
 	type MarchingCubesProps = {
+		/** Grid points per side; fixed when the component is created. */
 		resolution?: number
-		enableUvs?: boolean
-		enableColors?: boolean
+		maxTriangles?: number
 		isolation?: number
-	} & Props<MarchingCubes>
+	} & Props<GpuMarchingCubes>
 
 	let {
-		resolution = 12,
+		resolution = 96,
+		maxTriangles = 250_000,
+		isolation = 80,
 		children,
 		ref = $bindable(),
 		...props
 	}: MarchingCubesProps = $props()
 
-	const material = new MeshBasicMaterial()
-	const marchingCubes = new MarchingCubes(
-		resolution,
-		material,
-		true,
-		true,
-		100_000
-	)
+	const { renderer } = useThrelte()
+
+	const marchingCubes = new GpuMarchingCubes(undefined, {
+		resolution: untrack(() => resolution),
+		maxTriangles: untrack(() => maxTriangles),
+	})
 	marchingCubes.scale.setScalar(2)
 
 	$effect(() => {
-		if (resolution !== marchingCubes.resolution) {
-			marchingCubes.init(resolution)
-		}
+		marchingCubes.isolation.value = isolation
 	})
 
-	// cleanup default material if marchingCubes.material has been set to something else
-	$effect(() => {
-		return () => {
-			if (marchingCubes.material !== material) {
-				material.dispose()
+	useTask(() => {
+		marchingCubes.reset()
+
+		let hasPlane = false
+
+		for (const child of marchingCubes.children) {
+			if (child instanceof MarchingCube) {
+				child.getWorldPosition(position)
+
+				// same mapping as before: world -1..1 → grid 0..1
+				position.addScalar(1).multiplyScalar(0.5)
+
+				marchingCubes.addBall(
+					position.x,
+					position.y,
+					position.z,
+					child.strength,
+					child.subtract,
+					child.color
+				)
+			} else if (child instanceof MarchingPlane && !hasPlane) {
+				marchingCubes.setPlane(
+					child.axis,
+					child.strength,
+					child.subtract,
+					child.color
+				)
+				hasPlane = true
 			}
 		}
+
+		if (!hasPlane) marchingCubes.setPlane('y', 0, 1)
+
+		marchingCubes.update(renderer)
 	})
 
 	$effect(() => {
-		const id = setInterval(() => {
-			marchingCubes.reset()
-
-			for (const child of marchingCubes.children) {
-				if (child instanceof MarchingCube) {
-					child.getWorldPosition(position)
-
-					// center it
-					position.addScalar(1).multiplyScalar(0.5)
-
-					marchingCubes.addBall(
-						position.x,
-						position.y,
-						position.z,
-						child.strength,
-						child.subtract,
-						child.color
-					)
-				} else if (child instanceof MarchingPlane) {
-					marchingCubes[map[child.axis]](child.strength, child.subtract)
-				}
-			}
-
-			marchingCubes.update()
-		}, 1000 / 24)
-		return () => clearInterval(id)
+		return () => marchingCubes.dispose()
 	})
 </script>
 

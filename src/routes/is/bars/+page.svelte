@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Color, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
-	import { useAnalyser, hueShift } from '$lib'
+	import { useAnalyser, hueShift } from '#lib'
 
 	let debug = false
 

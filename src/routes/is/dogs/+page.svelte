@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { T } from '@threlte/core/webgpu'
-	import { useGltf, OrbitControls } from '@threlte/extras/webgpu'
-	import { AutoColliders, Collider, Debug, RigidBody } from '@threlte/rapier'
+	import { useGltf, useSuspense, OrbitControls } from '@threlte/extras/webgpu'
+	import { Collider, RigidBody } from '@threlte/rapier'
 	import type { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
-	import { useAnalyser } from '$lib'
-
-	const analyser = useAnalyser()
 
 	let timeoutIds = new Set<number>()
 
-	const glb = useGltf('/glb/Costco.glb')
+	const suspend = useSuspense()
+	const glb = suspend(useGltf('/glb/Costco.glb'))
 
 	const reset = (rigidbody: RapierRigidBody) => {
 		rigidbody.setLinvel({ x: 0, y: 0, z: 0 }, true)

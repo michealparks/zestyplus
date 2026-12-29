@@ -1,4 +1,4 @@
-import { formatDisplayTimeFromNumber } from '$lib/time'
+import { formatDisplayTimeFromNumber } from '#lib/time.js'
 import { getContext, setContext } from 'svelte'
 
 const key = Symbol('countdown-context')

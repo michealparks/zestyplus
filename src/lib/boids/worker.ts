@@ -47,6 +47,8 @@ class BoidsWorker {
 			cohesionWeight: number
 			separationWeight: number
 			maxEntitySpeed: number
+			attractWeight: number
+			obstaclePulls: Float32Array
 		}
 	) {
 		if (!this.boidsController) return
@@ -55,6 +57,8 @@ class BoidsWorker {
 		this.boidsController.cohesionWeight = config.cohesionWeight
 		this.boidsController.separationWeight = config.separationWeight
 		this.boidsController.maxEntitySpeed = config.maxEntitySpeed
+		this.boidsController.attractWeight = config.attractWeight
+		this.boidsController.obstaclePulls = config.obstaclePulls
 
 		this.boidsController.iterate(start, end)
 		const data = this.boidsController.serializeBoidsData(start, end)
