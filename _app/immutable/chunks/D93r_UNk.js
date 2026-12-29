@@ -1,0 +1,1 @@
+import{t}from"./P3Pd_6ND.js";import{U as e,qt as n}from"./BRPD6t4a.js";var r=t({MarchingPlane:()=>i}),i=class extends n{axis;strength;subtract;color;constructor(t=`x`,n=.5,r=12,i=new e(0,0,0)){super(),this.axis=t,this.strength=n,this.subtract=r,this.color=i}};export{r as n,i as t};

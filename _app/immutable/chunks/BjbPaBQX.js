@@ -1,0 +1,1 @@
+import{t}from"./P3Pd_6ND.js";var e=t({prerender:()=>!0,ssr:()=>!1});export{e as t};

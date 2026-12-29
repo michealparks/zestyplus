@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/XV-9Wmd2.js";

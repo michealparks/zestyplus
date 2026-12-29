@@ -1,0 +1,1 @@
+import{t}from"./P3Pd_6ND.js";import{U as e,qt as n}from"./BRPD6t4a.js";var r=t({MarchingCube:()=>i}),i=class extends n{strength;subtract;color;animating;constructor(t=.5,n=12,r=new e,i=``){super(),this.strength=t,this.subtract=n,this.color=r,this.animating=i}};export{r as n,i as t};
