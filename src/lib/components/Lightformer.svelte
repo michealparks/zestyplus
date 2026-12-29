@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { DoubleSide, type ColorRepresentation } from 'three'
-	import { T, observe } from '@threlte/core'
-	import { VirtualEnvironment, TransformControls } from '@threlte/extras'
+	import { T, observe } from '@threlte/core/webgpu'
+	import { TransformControls } from '@threlte/extras/webgpu'
+	// The WebGPU VirtualEnvironment is still a stub in @threlte/extras/webgpu,
+	// but the main-entry one works with WebGPURenderer.
+	import { VirtualEnvironment } from '@threlte/extras'
 
 	interface Props {
 		color1?: ColorRepresentation

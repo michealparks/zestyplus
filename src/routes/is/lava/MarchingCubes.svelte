@@ -16,7 +16,7 @@
 
 <script lang="ts">
 	import { MeshBasicMaterial } from 'three/webgpu'
-	import { T, type Props } from '@threlte/core'
+	import { T, type Props } from '@threlte/core/webgpu'
 	import { MarchingCube } from './MarchingCube'
 	import { MarchingCubes } from 'three/examples/jsm/Addons.js'
 	import { MarchingPlane } from './MarchingPlane'
@@ -60,31 +60,34 @@
 		}
 	})
 
-	setInterval(() => {
-		marchingCubes.reset()
+	$effect(() => {
+		const id = setInterval(() => {
+			marchingCubes.reset()
 
-		for (const child of marchingCubes.children) {
-			if (child instanceof MarchingCube) {
-				child.getWorldPosition(position)
+			for (const child of marchingCubes.children) {
+				if (child instanceof MarchingCube) {
+					child.getWorldPosition(position)
 
-				// center it
-				position.addScalar(1).multiplyScalar(0.5)
+					// center it
+					position.addScalar(1).multiplyScalar(0.5)
 
-				marchingCubes.addBall(
-					position.x,
-					position.y,
-					position.z,
-					child.strength,
-					child.subtract,
-					child.color
-				)
-			} else if (child instanceof MarchingPlane) {
-				marchingCubes[map[child.axis]](child.strength, child.subtract)
+					marchingCubes.addBall(
+						position.x,
+						position.y,
+						position.z,
+						child.strength,
+						child.subtract,
+						child.color
+					)
+				} else if (child instanceof MarchingPlane) {
+					marchingCubes[map[child.axis]](child.strength, child.subtract)
+				}
 			}
-		}
 
-		marchingCubes.update()
-	}, 1000 / 24)
+			marchingCubes.update()
+		}, 1000 / 24)
+		return () => clearInterval(id)
+	})
 </script>
 
 <T

@@ -1,7 +1,6 @@
 import type { VideoTexture } from 'three/webgpu'
 import {
 	RenderTarget,
-	WebGPURenderer,
 	PlaneGeometry,
 	Mesh,
 	Scene,
@@ -25,10 +24,10 @@ import {
 	mix,
 	materialColor,
 } from 'three/tsl'
-import { useTask, useThrelte } from '@threlte/core'
+import { useTask, useThrelte } from '@threlte/core/webgpu'
 
 export const createShader = (videoTexture: VideoTexture) => {
-	const { renderer } = useThrelte<WebGPURenderer>()
+	const { renderer } = useThrelte()
 	const width = 640
 	const height = 480
 

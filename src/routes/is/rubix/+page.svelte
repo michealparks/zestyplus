@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { hueShift, useAnalyser } from '$lib'
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		Color,
 		Matrix4,
@@ -21,7 +21,7 @@
 		MeshBasicMaterial,
 		MeshStandardMaterial,
 		Layers,
-		PostProcessing,
+		RenderPipeline,
 	} from 'three/webgpu'
 	import {
 		vec3,
@@ -39,10 +39,9 @@
 	import { bayer16 } from 'three/addons/tsl/math/Bayer.js'
 	import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
 	import type Node from 'three/src/nodes/core/Node.js'
-	import { WebGPURenderer } from 'three/src/Three.WebGPU.Nodes.js'
 
 	const { camera, scene, renderer, renderMode, renderStage, size } =
-		useThrelte<WebGPURenderer>()
+		useThrelte()
 
 	$effect(() => {
 		renderMode.set('manual')
@@ -172,7 +171,7 @@
 
 	// Post-Processing
 
-	const postProcessing = new PostProcessing(renderer)
+	const postProcessing = new RenderPipeline(renderer)
 
 	$effect(() => {
 		postProcessing.renderer.setSize($size.width, $size.height)

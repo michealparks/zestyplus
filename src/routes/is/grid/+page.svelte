@@ -5,21 +5,20 @@
 		Matrix4,
 		Quaternion,
 		Vector3,
-		PostProcessing,
+		RenderPipeline,
 		MeshToonNodeMaterial,
 	} from 'three/webgpu'
 	import { toonOutlinePass } from 'three/tsl'
 
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { useAnalyser, hueShift } from '$lib'
-	import { WebGPURenderer } from 'three/src/Three.WebGPU.Nodes.js'
 	import Reflection from '$lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
 	const { renderer, scene, camera, renderMode, size } =
-		useThrelte<WebGPURenderer>()
+		useThrelte()
 
-	const postProcessing = new PostProcessing(renderer)
+	const postProcessing = new RenderPipeline(renderer)
 
 	$effect(() => {
 		postProcessing.renderer.setSize($size.width, $size.height)

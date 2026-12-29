@@ -9,7 +9,7 @@
 		Vector3,
 		Fog,
 	} from 'three'
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { hueShift, useAnalyser } from '$lib'
 	import Lightformer from '$lib/components/Lightformer.svelte'
 

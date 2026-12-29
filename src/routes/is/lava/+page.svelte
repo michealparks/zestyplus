@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Vector2 } from 'three'
-	import { T, useTask } from '@threlte/core'
-	import { OrbitControls } from '@threlte/extras'
+	import { T, useTask } from '@threlte/core/webgpu'
+	import { OrbitControls } from '@threlte/extras/webgpu'
 	import MarchingCubes from './MarchingCubes.svelte'
 	import { MarchingCube } from './MarchingCube'
 	import { MarchingPlane } from './MarchingPlane'

@@ -2,7 +2,7 @@
 	lang="ts"
 	module
 >
-	import { T } from '@threlte/core'
+	import { T } from '@threlte/core/webgpu'
 	import {
 		type CollisionEnterEvent,
 		type ContactEvent,

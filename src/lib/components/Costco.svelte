@@ -1,32 +1,36 @@
-<script>
-	let costco = $state(true)
+<script lang="ts">
+	const duration = 20_000
+	const interval = 20_000
 
-	let interval = 1000 * 20
+	let costco = $state(false)
 
 	$effect(() => {
-		function flip() {
-			// flip a coin
-			const coin = Math.random() > 0
+		let timeoutId: ReturnType<typeof setTimeout>
 
-			if (coin) {
+		const flip = () => {
+			// flip a coin
+			if (Math.random() > 0.5) {
 				costco = true
-				setTimeout(() => {
+				timeoutId = setTimeout(() => {
 					costco = false
-					setTimeout(flip, interval)
-				}, 20 * 1000)
+					timeoutId = setTimeout(flip, interval)
+				}, duration)
 			} else {
-				setTimeout(flip, interval)
+				timeoutId = setTimeout(flip, interval)
 			}
 		}
 
-		setTimeout(flip, 2000)
+		timeoutId = setTimeout(flip, 2000)
+
+		return () => clearTimeout(timeoutId)
 	})
 </script>
 
 {#if costco}
-	<div class="costco z-10 h-screen">
+	<!-- Fixed, clipped overlay so the moving logo never affects page layout -->
+	<div class="pointer-events-none fixed inset-0 z-10 overflow-hidden">
 		<img
-			class="costco pointer-events-none absolute top-0 left-0 scale-[2.5] opacity-50"
+			class="costco absolute top-0 left-0 scale-[2.5] opacity-50"
 			src="/costco.png"
 			alt="Costco"
 		/>

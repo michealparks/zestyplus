@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { useAnalyser } from '$lib'
 	import { normalizeToUnitIntervalLog } from '$lib/math'
-	import { T, useTask } from '@threlte/core'
+	import { T, useTask } from '@threlte/core/webgpu'
 	import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
 	import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 	import { Line2NodeMaterial } from 'three/webgpu'
@@ -27,37 +27,40 @@
 
 	let currentLine = 0
 
-	setInterval(() => {
-		const fftArray = analyser.spectrum01
+	$effect(() => {
+		const id = setInterval(() => {
+			const fftArray = analyser.spectrum01
 
-		let midpoint = lineVertices / 2
-		let posMidpoint = (lineVertices * 3) / 2
-		let index = midpoint
-		let fft = 0
+			let midpoint = lineVertices / 2
+			let posMidpoint = (lineVertices * 3) / 2
+			let index = midpoint
+			let fft = 0
 
-		for (let i = 0, j = 0, k = 0; i < midpoint + 1; i += 1, j += 3, k += 1) {
-			fft = fftArray[k] ?? 0
+			for (let i = 0, j = 0, k = 0; i < midpoint + 1; i += 1, j += 3, k += 1) {
+				fft = fftArray[k] ?? 0
 
-			index = posMidpoint + j
-			points[index + 0] = (midpoint + i) / 75
-			points[index + 1] = fft * 1.5 - 1
-			points[index + 2] = 0.0001
+				index = posMidpoint + j
+				points[index + 0] = (midpoint + i) / 75
+				points[index + 1] = fft * 1.5 - 1
+				points[index + 2] = 0.0001
 
-			fft = fftArray[k + 1] ?? 0
-			index = posMidpoint - j
-			points[index + 0] = (midpoint - i) / 75
-			points[index + 1] = fft * 1.5 - 1
-			points[index + 2] = 0.0001
-		}
+				fft = fftArray[k + 1] ?? 0
+				index = posMidpoint - j
+				points[index + 0] = (midpoint - i) / 75
+				points[index + 1] = fft * 1.5 - 1
+				points[index + 2] = 0.0001
+			}
 
-		lines[currentLine].geometry.setPositions(points)
-		lines[currentLine].position.set(-1.75, 0, 0)
+			lines[currentLine].geometry.setPositions(points)
+			lines[currentLine].position.set(-1.75, 0, 0)
 
-		activeLines.add(lines[currentLine])
+			activeLines.add(lines[currentLine])
 
-		currentLine += 1
-		currentLine %= lines.length
-	}, 150)
+			currentLine += 1
+			currentLine %= lines.length
+		}, 150)
+		return () => clearInterval(id)
+	})
 
 	useTask((delta) => {
 		for (const line of lines) {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Mesh, SpotLight, MeshStandardMaterial } from 'three'
-	import { T, useTask, useThrelte } from '@threlte/core'
-	import { OrbitControls } from '@threlte/extras'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
+	import { OrbitControls } from '@threlte/extras/webgpu'
 	import Lightformer from '$lib/components/Lightformer.svelte'
 	import { useAnalyser } from '$lib'
 	import { lerp } from 'three/src/math/MathUtils.js'

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { T, useTask, useThrelte } from '@threlte/core'
-	import { useGltf, Float } from '@threlte/extras'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
+	import { useGltf, Float } from '@threlte/extras/webgpu'
 	import { Group, Fog, RectAreaLightNode, Object3D } from 'three/webgpu'
 	import { RectAreaLightHelper } from 'three/addons/helpers/RectAreaLightHelper.js'
 	import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js'
@@ -255,10 +255,11 @@
 					attach={scene}
 					args={[ref]}
 					oncreate={(helper) => {
-						requestAnimationFrame(function frame() {
-							requestAnimationFrame(frame)
+						let id = requestAnimationFrame(function frame() {
+							id = requestAnimationFrame(frame)
 							helper.update()
 						})
+						return () => cancelAnimationFrame(id)
 					}}
 				/>
 
@@ -289,10 +290,11 @@
 					args={[ref]}
 					attach={scene}
 					oncreate={(helper) => {
-						requestAnimationFrame(function frame() {
-							requestAnimationFrame(frame)
+						let id = requestAnimationFrame(function frame() {
+							id = requestAnimationFrame(frame)
 							helper.update()
 						})
+						return () => cancelAnimationFrame(id)
 					}}
 				/>
 			{/if}

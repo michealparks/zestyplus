@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		BoidsController,
 		ControlHelper,
@@ -12,13 +12,12 @@
 		Vector3,
 		Quaternion,
 		Color,
-		PostProcessing,
-		WebGPURenderer,
+		RenderPipeline,
 		MeshStandardNodeMaterial,
 	} from 'three/webgpu'
 	import { pass, mrt, output, emissive, uniform } from 'three/tsl'
 	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
-	import { OrbitControls } from '@threlte/extras'
+	import { OrbitControls } from '@threlte/extras/webgpu'
 	import { hueShift, useAnalyser } from '$lib'
 
 	const analyser = useAnalyser()
@@ -135,18 +134,19 @@
 		}
 	})
 
-	const { scene, camera, renderer, renderMode, size } =
-		useThrelte<WebGPURenderer>()
+	const { scene, camera, renderer, autoRender, renderStage, size } =
+		useThrelte()
 
-	const postProcessing = new PostProcessing(renderer)
+	// Disable the default render task synchronously, before the first frame.
+	// If the scene is ever rendered directly (outside the MRT scene pass), the
+	// materials' bloomIntensity-only mrtNode produces an empty WGSL OutputType.
+	autoRender.set(false)
+	$effect(() => () => autoRender.set(true))
+
+	const postProcessing = new RenderPipeline(renderer)
 
 	$effect(() => {
 		postProcessing.renderer.setSize($size.width, $size.height)
-	})
-
-	$effect(() => {
-		renderMode.set('manual')
-		return () => renderMode.set('always')
 	})
 
 	$effect(() => {
@@ -176,9 +176,12 @@
 		postProcessing.outputNode = outputPass.add(bloomPass)
 	})
 
-	useTask(() => {
-		postProcessing.render()
-	})
+	useTask(
+		() => {
+			postProcessing.render()
+		},
+		{ stage: renderStage }
+	)
 </script>
 
 <T.PerspectiveCamera

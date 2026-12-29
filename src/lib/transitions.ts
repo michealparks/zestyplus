@@ -1,8 +1,9 @@
 import type { Material } from 'three'
-import { createTransition } from '@threlte/extras'
+import { createTransition } from '@threlte/extras/webgpu'
 import { cubicOut } from 'svelte/easing'
 
-export const fade = createTransition<Material>((ref: Material) => {
+export const fade = createTransition((material) => {
+	const ref = material as Material
 	ref.transparent = true
 	return {
 		tick(t) {

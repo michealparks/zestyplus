@@ -1,7 +1,5 @@
 <script lang="ts">
-	import * as THREE from 'three/webgpu'
-	import { WebGPURenderer } from 'three/webgpu'
-	import { Canvas, extend } from '@threlte/core'
+	import { Canvas } from '@threlte/core/webgpu'
 	import { World } from '@threlte/rapier'
 
 	import { useSchedulePageCycle } from '$lib/hooks/pages.svelte'
@@ -25,40 +23,22 @@
 
 	const { showDebug, showQR, showCostco, showWikipedia } = useSettings()
 
-	extend(THREE)
-
 	provideSpotify()
 	provideTrack()
 	provideAnalyser()
 	useSchedulePageCycle()
-
-	let initialized = $state(false)
 </script>
 
 <div class="absolute top-0 left-0 h-dvh w-dvw">
 	<Canvas
-		renderMode={initialized ? 'always' : 'manual'}
+		renderMode="always"
 		dpr={1}
-		createRenderer={(canvas) => {
-			const renderer = new WebGPURenderer({
-				canvas,
-				antialias: true,
-			})
-
-			renderer.init().then(() => {
-				initialized = true
-			})
-
-			return renderer
-		}}
 	>
-		{#if initialized}
-			<World gravity={[0, -1, 0]}>
-				<Scene>
-					{@render children()}
-				</Scene>
-			</World>
-		{/if}
+		<World gravity={[0, -1, 0]}>
+			<Scene>
+				{@render children()}
+			</Scene>
+		</World>
 	</Canvas>
 </div>
 

@@ -21,7 +21,7 @@ export const provideKeybinding = () => {
 	$effect(() => {
 		window.addEventListener('keydown', triggerCallbacks, { passive: true })
 		return () => {
-			window.addEventListener('keydown', triggerCallbacks)
+			window.removeEventListener('keydown', triggerCallbacks)
 		}
 	})
 }

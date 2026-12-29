@@ -1,7 +1,7 @@
 import type { MarchingCube } from './MarchingCube'
 import type { MarchingCubes } from 'three/examples/jsm/Addons.js'
 import type { MarchingPlane } from './MarchingPlane'
-import type { Props } from '@threlte/core'
+import type { Props } from '@threlte/core/webgpu'
 
 export type AddAxisMap = {
 	[K in keyof MarchingCubes as K extends `addPlane${infer Axis}`

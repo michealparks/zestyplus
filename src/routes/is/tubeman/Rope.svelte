@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
-	import { observe, T, useTask } from '@threlte/core'
-	import { Collider, RigidBody, useRopeJoint } from '@threlte/rapier'
+	import { observe, T, useTask } from '@threlte/core/webgpu'
+	import {
+		Collider,
+		CollisionGroups,
+		RigidBody,
+		useRopeJoint,
+	} from '@threlte/rapier'
 	import { Vector3, type Object3D, type Vector3Tuple } from 'three'
 
 	interface Props {
@@ -38,7 +43,7 @@
 		})
 	)
 
-	positions = new Float32Array(segments)
+	positions = new Float32Array(segments * 3)
 
 	const rigidBodies = $state<RapierRigidBody[]>([])
 
@@ -72,12 +77,6 @@
 
 		jointsInitialized = true
 	})
-
-	let points = $state(
-		Array.from({ length: segments }, () => {
-			return new Vector3(0, 0, 0)
-		})
-	)
 
 	const vec3 = new Vector3()
 
@@ -118,12 +117,18 @@
 			type={index === 0 ? 'kinematicPosition' : 'dynamic'}
 			bind:rigidBody={rigidBodies[index]}
 		>
-			<Collider
-				shape="ball"
-				args={[ballRadius]}
+			<!-- rope balls (group 1) only collide with the default group 0 (ground), not each other -->
+			<CollisionGroups
+				memberships={[1]}
+				filter={[0]}
 			>
-				<T.Object3D bind:ref={objects[index]} />
-			</Collider>
+				<Collider
+					shape="ball"
+					args={[ballRadius]}
+				>
+					<T.Object3D bind:ref={objects[index]} />
+				</Collider>
+			</CollisionGroups>
 		</RigidBody>
 	</T.Group>
 {/each}

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { provideWebcamTexture } from '$lib/hooks/useWebcamTexture.svelte'
-	import { T, useTask } from '@threlte/core'
+	import { T, useTask } from '@threlte/core/webgpu'
 	import { createShader } from './shader'
 	import { Mesh, DoubleSide } from 'three/webgpu'
 	import Lightformer from '$lib/components/Lightformer.svelte'
-	import { OrbitControls, Edges } from '@threlte/extras'
+	import { OrbitControls, Edges } from '@threlte/extras/webgpu'
 	import Speaker from './Speaker.svelte'
 	import { useAnalyser } from '$lib'
 

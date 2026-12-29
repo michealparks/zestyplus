@@ -9,7 +9,7 @@
 	import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
 	import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { hueShift, useAnalyser } from '$lib'
 
 	const { camera } = useThrelte()

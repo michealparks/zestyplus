@@ -8,7 +8,7 @@
 		MeshStandardMaterial,
 		MeshStandardNodeMaterial,
 	} from 'three/webgpu'
-	import { injectPlugin, T, useTask, useThrelte } from '@threlte/core'
+	import { injectPlugin, T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { AutoColliders, RigidBody, useRapier } from '@threlte/rapier'
 
 	import Breakable from '$lib/components/Breakable.svelte'

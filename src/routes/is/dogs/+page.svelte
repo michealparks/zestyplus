@@ -1,24 +1,11 @@
 <script lang="ts">
-	import { T } from '@threlte/core'
-	import { useGltf, OrbitControls } from '@threlte/extras'
+	import { T } from '@threlte/core/webgpu'
+	import { useGltf, OrbitControls } from '@threlte/extras/webgpu'
 	import { AutoColliders, Collider, Debug, RigidBody } from '@threlte/rapier'
 	import type { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
 	import { useAnalyser } from '$lib'
-	import { useSettings } from '$lib/hooks/useSettings.svelte'
-	import { untrack } from 'svelte'
 
-	const { showCostco } = useSettings()
 	const analyser = useAnalyser()
-
-	$effect(() => {
-		return untrack(() => {
-			const lastValue = showCostco.current
-			showCostco.current = true
-			return () => {
-				showCostco.current = lastValue
-			}
-		})
-	})
 
 	let timeoutIds = new Set<number>()
 

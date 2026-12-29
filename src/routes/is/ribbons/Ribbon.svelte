@@ -14,10 +14,10 @@
 </script>
 
 <script lang="ts">
-	import type { Props as ThrelteProps } from '@threlte/core'
-	import { Vector3, CatmullRomCurve3, Color, Mesh } from 'three'
-	import { T, useTask } from '@threlte/core'
-	import { MeshLineMaterial, MeshLineGeometry } from '@threlte/extras'
+	import type { Props as ThrelteProps } from '@threlte/core/webgpu'
+	import { Vector3, CatmullRomCurve3, Color, type Mesh } from 'three'
+	import { T, useTask } from '@threlte/core/webgpu'
+	import { MeshLineMaterial, MeshLineGeometry } from '@threlte/extras/webgpu'
 
 	interface Props extends ThrelteProps<Mesh> {
 		baseWidth?: number
@@ -38,41 +38,37 @@
 
 	let offset = $derived(dashOffset ?? baseDashOffset)
 
-	const mesh = new Mesh()
+	let animatedOffset = $state(0)
+	let color = $state('#ffffff')
+	const tmpColor = new Color()
+
+	const width = $derived(Math.max(Math.sin(offset * 2) / 5 + baseWidth, 0.01))
 
 	useTask((delta) => {
-		const { uniforms } = mesh.material
-
-		// every frame we:
 		// increase the dash offset
 		if (!dashOffset) {
-			uniforms.dashOffset.value += delta / 2
+			animatedOffset += delta / 2
 		}
 
 		// transition between two colors
-		uniforms.color.value.lerpColors(orange, purple, Math.sin(delta * 8) + 0.5)
-		// shrink and grow the line width
-		uniforms.lineWidth.value = Math.max(
-			Math.sin(offset * 2) / 5 + baseWidth,
-			0.01
-		)
+		color = `#${tmpColor.lerpColors(orange, purple, Math.sin(delta * 8) + 0.5).getHexString()}`
 	})
 </script>
 
-<T
-	is={mesh}
+<T.Mesh
 	position.y={3}
 	scale={2}
 	{...rest}
 >
 	<MeshLineGeometry {points} />
 	<MeshLineMaterial
-		width={0.5}
+		{width}
+		{color}
 		dashArray={1.1}
 		{dashRatio}
-		dashOffset={offset}
+		dashOffset={dashOffset ?? baseDashOffset + animatedOffset}
 		transparent
 		{opacity}
 		depthTest={false}
 	/>
-</T>
+</T.Mesh>

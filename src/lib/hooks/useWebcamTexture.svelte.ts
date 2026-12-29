@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte'
-import { VideoTexture, VideoFrameTexture, LinearFilter } from 'three/webgpu'
+import { VideoTexture, LinearFilter, SRGBColorSpace } from 'three/webgpu'
 
 const key = Symbol('webcam-texture-context')
 
@@ -20,12 +20,26 @@ export const provideWebcamTexture = () => {
 	const texture = new VideoTexture(video)
 	texture.minFilter = LinearFilter
 	texture.magFilter = LinearFilter
+	texture.colorSpace = SRGBColorSpace
+
+	let disposed = false
+
+	const stopStream = (stream: MediaStream) => {
+		stream.getTracks().forEach((track) => track.stop())
+	}
 
 	const requestAccess = async () => {
 		try {
 			webcamState = 'requesting'
 
 			const stream = await navigator.mediaDevices.getUserMedia({ video: true })
+
+			// The page was left while waiting for permission
+			if (disposed) {
+				stopStream(stream)
+				return
+			}
+
 			video.srcObject = stream
 
 			// Wait for video to load
@@ -43,17 +57,17 @@ export const provideWebcamTexture = () => {
 		requestAccess()
 
 		return () => {
-			const stream = video.srcObject as MediaStream
+			disposed = true
+
+			const stream = video.srcObject as MediaStream | null
 
 			if (stream) {
-				// 1. Stop all tracks
-				stream.getTracks().forEach((track) => track.stop())
-
+				stopStream(stream)
 				video.srcObject = null
 				video.removeAttribute('src')
-
-				texture.dispose()
 			}
+
+			texture.dispose()
 		}
 	})
 

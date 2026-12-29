@@ -15,7 +15,7 @@
 	} from 'three/tsl'
 
 	import * as GeometryUtils from 'three/addons/utils/GeometryUtils.js'
-	import { T, useTask, useThrelte } from '@threlte/core'
+	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 
 	// compute
 	let computeSize
@@ -125,7 +125,7 @@
 	const instancedPoints = new THREE.Sprite(material)
 	instancedPoints.count = divisions
 
-	const { renderer } = useThrelte<THREE.WebGPURenderer>()
+	const { renderer } = useThrelte()
 
 	useTask(() => {
 		renderer.compute(computeSize)

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { Props } from '@threlte/core'
+	import type { Props } from '@threlte/core/webgpu'
 	import type { Group } from 'three/webgpu'
 	import { MathUtils } from 'three/webgpu'
-	import { T } from '@threlte/core'
-	import { Edges } from '@threlte/extras'
+	import { T } from '@threlte/core/webgpu'
+	import { Edges } from '@threlte/extras/webgpu'
 	import { quartIn, quartOut } from 'svelte/easing'
 	import { Tween } from 'svelte/motion'
 
