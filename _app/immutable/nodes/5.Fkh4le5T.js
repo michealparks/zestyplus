@@ -1,1 +1,0 @@
-import{t as e}from"../chunks/De40BbX42.js";export{e as component};

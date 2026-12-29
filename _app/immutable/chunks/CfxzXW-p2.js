@@ -1,0 +1,1 @@
+import{a as e,t}from"./D5eEpShA.js";import{Q as n,S as r,T as i,h as a,n as o,q as s,rt as c,tt as l}from"./ajacc72z2.js";var u=u=>{let{renderer:d}=t(),f=new e,p=s(u),m=n(c(640,480),`vec2`),h=n(20,`float`),g=l();return f.colorNode=o(()=>{let e=h.div(m),t=e.mul(a(g.div(e)));return i(p.sample(t),r,.5)})(),f};export{u as t};

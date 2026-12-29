@@ -1,1 +1,0 @@
-import{t as e}from"../chunks/CbeEvs_x2.js";export{e as component};

@@ -1,1 +1,0 @@
-import{t as e}from"../chunks/CQPgxHms.js";export{e as component};
