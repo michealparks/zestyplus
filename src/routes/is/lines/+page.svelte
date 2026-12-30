@@ -14,7 +14,6 @@
 	import { shiftAndAddVector } from '../../../lib/array'
 	import { hueShift } from '#lib/color.js'
 	import { useAnalyser } from '#lib'
-	import { fade } from '#lib/transitions.js'
 	import Reflection from '#lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
@@ -51,6 +50,17 @@
 	const release = 0.06
 	const smoothed = new Float32Array(numLines)
 	let lineLength = 350
+	/** Where the camera starts along the corridor. */
+	const startZ = 10
+	/** How far the camera travels per second. */
+	const flySpeed = 8
+	/** Spacing between trail points, at about 60 frames a second. */
+	const trailStep = flySpeed / 60
+	/** Seconds for a line to fade in on arrival. */
+	const fadeInDuration = 1.5
+	/** Extra delay per line, so they cascade in rather than all at once. */
+	const fadeInStagger = 0.015
+	let elapsed = 0
 	let grid = $state<Mesh>()
 
 	const color = new Color('red')
@@ -70,11 +80,20 @@
 		const dir = i % 2 === 0 ? 1 : -1
 		const positions = new Float32Array(lineLength * 3)
 
-		for (let j = 0, l = lineLength * 3; j < l; j += 3) {
-			positions[j + 0] = dir * 10
-			positions[j + 1] = i / 5
+		// Start each line as a straight trail along its resting wall, running
+		// back from where the first live point lands, as if the camera had
+		// already been flying. Newest point first, as `shiftAndAddVector`
+		// keeps them.
+		for (let k = 0; k < lineLength; k += 1) {
+			positions[k * 3 + 0] = dir * corridor
+			positions[k * 3 + 1] = i / 5
+			positions[k * 3 + 2] = startZ - 10 + k * trailStep
 		}
 		geometry.setPositions(positions)
+
+		// Start invisible; the frame loop fades each line in.
+		material.transparent = true
+		material.opacity = 0
 
 		lines.push({
 			line,
@@ -85,7 +104,7 @@
 	}
 
 	useTask((delta) => {
-		const speed = delta * 8
+		const speed = delta * flySpeed
 		const z = (camera.current.position.z -= speed)
 
 		if (grid !== undefined) {
@@ -93,9 +112,10 @@
 		}
 	})
 
-	useTask(() => {
+	useTask((delta) => {
 		const { z } = camera.current.position
 		const t = performance.now() / 1000
+		elapsed += delta
 
 		for (let i = 10, l = lines.length; i < l; i += 1) {
 			const line = lines[i]
@@ -121,7 +141,12 @@
 			// Never fully fade out, and lift typical music levels (which sit well
 			// under 0.3) with a square-root curve so the lines stay readable.
 			const level = Math.min(1, a)
-			const targetOpacity = minOpacity + (1 - minOpacity) * Math.sqrt(level)
+			const fadeIn = Math.min(
+				1,
+				Math.max(0, (elapsed - i * fadeInStagger) / fadeInDuration)
+			)
+			const targetOpacity =
+				(minOpacity + (1 - minOpacity) * Math.sqrt(level)) * fadeIn
 			line.material.opacity = MathUtils.lerp(
 				line.material.opacity,
 				targetOpacity,
@@ -130,37 +155,62 @@
 		}
 	})
 
-	let view = $state('forward')
+	// Every minute the camera glides between two views over ten seconds:
+	// low, looking down the corridor, and high, looking down on it.
+	/** Seconds between switching views. */
+	const VIEW_EVERY = 60
+	/** Seconds the glide between views takes. */
+	const VIEW_GLIDE = 10
+
+	const views = {
+		forward: { height: 4, targetHeight: 4, targetAhead: 10 },
+		top: { height: 15, targetHeight: 2, targetAhead: 8 },
+	}
+
+	/** 0 = forward view, 1 = top view; eased between when switching. */
+	let viewProgress = 0
+	let viewGoal = 0
+	let viewTime = 0
+	let nextViewSwitch = VIEW_EVERY
+
+	const easeInOutCubic = (t: number) =>
+		t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
 
 	const target = new Vector3()
-	const vec3 = new Vector3()
 
 	useTask((delta) => {
-		const { z } = camera.current.position
-
-		if (view === 'forward') {
-			camera.current.position.lerp(vec3.set(0, 4, z), delta)
-			target.lerp(vec3.set(0, 4, z - 10), delta)
-		} else {
-			camera.current.position.lerp(vec3.set(0, 15, z), delta)
-			target.lerp(vec3.set(0, 2, z - 8), delta)
+		viewTime += delta
+		if (viewTime >= nextViewSwitch) {
+			viewGoal = 1 - viewGoal
+			nextViewSwitch = viewTime + VIEW_EVERY
 		}
+		const step = delta / VIEW_GLIDE
+		viewProgress =
+			viewGoal > viewProgress
+				? Math.min(viewGoal, viewProgress + step)
+				: Math.max(viewGoal, viewProgress - step)
+		const blend = easeInOutCubic(viewProgress)
 
+		const { forward, top } = views
+		const { z } = camera.current.position
+		camera.current.position.set(
+			0,
+			MathUtils.lerp(forward.height, top.height, blend),
+			z
+		)
+		target.set(
+			0,
+			MathUtils.lerp(forward.targetHeight, top.targetHeight, blend),
+			z - MathUtils.lerp(forward.targetAhead, top.targetAhead, blend)
+		)
 		camera.current.lookAt(target)
-	})
-
-	$effect(() => {
-		const id = setInterval(() => {
-			view = view === 'forward' ? 'top' : 'forward'
-		}, 60_000)
-		return () => clearInterval(id)
 	})
 </script>
 
 <T.PerspectiveCamera
 	makeDefault
 	fov={100}
-	position={[0, 4, 10]}
+	position={[0, 4, startZ]}
 	oncreate={(ref) => ref.lookAt(0, 2, 0)}
 ></T.PerspectiveCamera>
 
@@ -170,7 +220,6 @@
 			is={material}
 			linewidth={2}
 			color={hueShift(color, index / 2000)}
-			transition={fade}
 		/>
 		<T is={geometry} />
 	</T>

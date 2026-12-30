@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { T, useTask } from '@threlte/core/webgpu'
-	import { OrbitControls } from '@threlte/extras/webgpu'
+	import { Quaternion, Vector3, type PerspectiveCamera } from 'three'
 	import { useAnalyser } from '#lib'
 
 	import Ribbon, { dashTrip, type RibbonPath } from './Ribbon.svelte'
@@ -278,6 +278,103 @@
 		scatter.value += (target - scatter.value) * (1 - Math.exp(-delta / ease))
 	}
 
+	// --- Camera -----------------------------------------------------------------
+
+	/** Distance when ribbons bundle or braid: back far enough to see shapes. */
+	const CAMERA_FAR = 10
+	/** Distance when they scatter: in among them. */
+	const CAMERA_NEAR = 4
+	/** Orbit speed in radians per second, a bit faster when it's busy. */
+	const ORBIT_SPEED = 0.12
+	/** Height the ribbons are centered on. */
+	const CENTER_Y = 3
+
+	// Every so often the camera glides to a second view: under the ribbons,
+	// looking straight up and slowly turning, as this page used to.
+	/** Seconds between switching views. */
+	const VIEW_EVERY = 60
+	/** Seconds the glide between views takes. */
+	const VIEW_GLIDE = 10
+	/** Where the under view sits. */
+	const UNDER_POSITION = new Vector3(0, 0, 0)
+	/** How fast the under view turns, in radians per second. */
+	const UNDER_SPIN = (Math.PI * 2) / 30
+
+	let camera = $state.raw<PerspectiveCamera>()
+	let orbitAngle = 0
+	let orbitRadius = CAMERA_FAR
+
+	/** 0 = orbit view, 1 = under view; eased between when switching. */
+	let viewProgress = 0
+	let viewGoal = 0
+	let nextViewSwitch = VIEW_EVERY
+	let underAngle = 0
+
+	const orbitPosition = new Vector3()
+	const orbitQuaternion = new Quaternion()
+	const underQuaternion = new Quaternion()
+	const lookUp = new Quaternion().setFromAxisAngle(
+		new Vector3(1, 0, 0),
+		Math.PI / 2
+	)
+	const spin = new Quaternion()
+	const Y_AXIS = new Vector3(0, 1, 0)
+
+	const easeInOutCubic = (t: number) =>
+		t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+
+	const updateCamera = (delta: number) => {
+		if (!camera) return
+
+		if (time >= nextViewSwitch) {
+			viewGoal = 1 - viewGoal
+			nextViewSwitch = time + VIEW_EVERY
+		}
+		const step = delta / VIEW_GLIDE
+		viewProgress =
+			viewGoal > viewProgress
+				? Math.min(viewGoal, viewProgress + step)
+				: Math.max(viewGoal, viewProgress - step)
+		const blend = easeInOutCubic(viewProgress)
+
+		orbitAngle += delta * ORBIT_SPEED * (1 + 0.5 * scatter.value)
+
+		// Pull back to frame bundles and braids, move in when scattered, and
+		// drift in and out slowly on top of that.
+		const pullBack = Math.max(1 - scatter.value, braid.value)
+		const goal =
+			CAMERA_NEAR +
+			(CAMERA_FAR - CAMERA_NEAR) * pullBack +
+			Math.sin(time * 0.07) * 1.2
+		orbitRadius += (goal - orbitRadius) * (1 - Math.exp(-delta / 2))
+
+		orbitPosition.set(
+			Math.cos(orbitAngle) * orbitRadius,
+			CENTER_Y + Math.sin(time * 0.11) * 1.8,
+			Math.sin(orbitAngle) * orbitRadius
+		)
+		camera.position.copy(orbitPosition)
+		// Let the aim wander a little so the framing never feels locked.
+		camera.lookAt(
+			Math.sin(time * 0.05) * 0.8,
+			CENTER_Y + Math.sin(time * 0.09) * 0.5,
+			0
+		)
+		if (blend === 0) return
+		orbitQuaternion.copy(camera.quaternion)
+
+		// The under view: face straight up, then turn around the vertical.
+		// Built directly, since lookAt can't settle on a roll when aimed
+		// straight up.
+		underAngle += delta * UNDER_SPIN
+		underQuaternion
+			.copy(spin.setFromAxisAngle(Y_AXIS, underAngle))
+			.multiply(lookUp)
+
+		camera.position.lerpVectors(orbitPosition, UNDER_POSITION, blend)
+		camera.quaternion.slerpQuaternions(orbitQuaternion, underQuaternion, blend)
+	}
+
 	/** Launch the next idle ribbon with this drum's look. */
 	const launch = (drum: Drum, envelope: number) => {
 		for (let tries = 0; tries < count; tries += 1) {
@@ -320,6 +417,7 @@
 		if (analyser.hatOnset) hit('hat', analyser.hat)
 
 		updateVibe(delta)
+		updateCamera(delta)
 
 		for (const trigger of triggers) {
 			if (!trigger.on) continue
@@ -332,16 +430,10 @@
 	})
 </script>
 
-<T.PerspectiveCamera makeDefault>
-	<OrbitControls
-		autoRotate={true}
-		autoRotateSpeed={2}
-		enablePan={false}
-		enableRotate={false}
-		enableZoom={false}
-		target.y={2}
-	/>
-</T.PerspectiveCamera>
+<T.PerspectiveCamera
+	makeDefault
+	bind:ref={camera}
+/>
 
 {#each ribbons as ribbon, index (ribbon)}
 	<Ribbon

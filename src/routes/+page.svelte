@@ -1,5 +1,48 @@
 <script lang="ts">
+	import { goto } from '$app/navigation'
 	import { resolve } from '$app/paths'
+	import type { RouteId } from '$app/types'
+	import { pages } from '#lib/hooks/pages.svelte.js'
+
+	let status = $state<'idle' | 'asking' | 'denied' | 'unsupported'>('idle')
+
+	/**
+	 * Ask for the mic and camera up front, then let them go: the visualizers
+	 * open their own streams, and the browser remembers the permission. The
+	 * camera is optional, so with no camera (or a refused one) we settle for
+	 * the mic alone.
+	 */
+	const requestAccess = async () => {
+		const media = navigator.mediaDevices
+		let stream: MediaStream
+		try {
+			stream = await media.getUserMedia({ audio: true, video: true })
+		} catch {
+			stream = await media.getUserMedia({ audio: true })
+		}
+		for (const track of stream.getTracks()) track.stop()
+	}
+
+	const getZesty = async () => {
+		if (status === 'asking') return
+
+		if (!navigator.mediaDevices?.getUserMedia) {
+			status = 'unsupported'
+			return
+		}
+
+		status = 'asking'
+		try {
+			await requestAccess()
+		} catch {
+			// Without the mic there's nothing to visualize.
+			status = 'denied'
+			return
+		}
+
+		const page = pages[Math.floor(Math.random() * pages.length)] ?? 'lines'
+		await goto(resolve(`/is/${page}` as RouteId))
+	}
 </script>
 
 <div
@@ -53,9 +96,9 @@
 				alt=""
 				src="/mic.png"
 			/>
-			<p class="w-40">
+			<p class="w-44">
 				it will request <strong class="text-tertiary-500">
-					microphone access
+					microphone & camera access
 				</strong>
 			</p>
 		</div>
@@ -73,12 +116,16 @@
 	</div>
 
 	<div class="flex gap-2">
-		<a
+		<button
+			type="button"
 			class="btn preset-outlined-primary-500 text-primary-500 flex items-center gap-1 bg-linear-to-br"
-			href={resolve('/is/lines')}
+			disabled={status === 'asking'}
+			onclick={getZesty}
 		>
-			<span class="text-xs">get zesty</span> 🤌
-		</a>
+			<span class="text-xs">
+				{status === 'asking' ? 'waiting for access…' : 'get zesty'}
+			</span> 🤌
+		</button>
 		<a
 			class="btn preset-outlined-primary-500 text-primary-500 flex items-center gap-1 bg-linear-to-br"
 			href={resolve('/about')}
@@ -86,4 +133,22 @@
 			<span class="text-xs">what the zest?</span> 🧐
 		</a>
 	</div>
+
+	{#if status === 'denied'}
+		<p
+			class="max-w-sm text-center text-xs text-white opacity-80"
+			role="alert"
+		>
+			zesty needs your <strong class="text-tertiary-500">microphone</strong> to hear
+			the music. allow it in your browser's site settings, then try again.
+		</p>
+	{:else if status === 'unsupported'}
+		<p
+			class="max-w-sm text-center text-xs text-white opacity-80"
+			role="alert"
+		>
+			this browser can't share a microphone with web pages. try a recent chrome,
+			firefox or safari.
+		</p>
+	{/if}
 </div>

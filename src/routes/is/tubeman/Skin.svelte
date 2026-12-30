@@ -23,6 +23,8 @@
 		color?: string
 		/** World-space rope point positions, packed xyz. */
 		positions: Float32Array | undefined
+		/** How full of air each point is, 0..1. Slack sections thin out. */
+		inflation?: Float32Array
 	}
 
 	const props: Props = $props()
@@ -101,6 +103,18 @@
 
 			const bone = bones[i]
 			bone.position.fromArray(positions, i * 3)
+
+			if (props.inflation !== undefined) {
+				// Slacker sections thin out a little, smoothed along the tube
+				// so there are no sudden steps.
+				const inf = props.inflation
+				const near =
+					(inf[Math.max(i - 1, 0)] + 2 * inf[i] + inf[Math.min(i + 1, n - 1)]) /
+					4
+				const full = Math.min(Math.max(near / 0.75, 0), 1)
+				const s = 0.78 + 0.22 * full
+				bone.scale.set(s, 1, s)
+			}
 
 			// Orient each ring along the rope so the tube follows every joint.
 			if (dir.lengthSq() > 1e-8) {

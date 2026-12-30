@@ -16,6 +16,27 @@ import {
 	vec3,
 } from 'three/tsl'
 import type Node from 'three/src/nodes/core/Node.js'
+import {
+	createChannelUniforms,
+	createPicture,
+	type ChannelSources,
+} from './channels'
+
+/** Per-screen inputs, on top of the uniforms every screen shares. */
+export interface ScreenInputs {
+	/** Runs 0..1 across the picture. */
+	screenUV: Node<'vec2'>
+	/** Runs 0..1 across the whole heap, for pictures spread over every set. */
+	wallUV: Node<'vec2'>
+	/** Desyncs screens that share the material (e.g. per instance). */
+	seed: Node<'float'>
+	/** Which channel the set is tuned to. */
+	channel: Node<'float'>
+	/** 0..1, how much static covers the picture. */
+	noise: Node<'float'>
+	/** 0 (off) to 1 (on); the picture collapses to a dot on the way down. */
+	power: Node<'float'>
+}
 
 // Sine-free hash (Dave Hoskins, "Hash without Sine"); the classic
 // fract(sin(dot(...))) one leaves diagonal streaks in the static.
@@ -26,14 +47,13 @@ const hash = (p: Node<'vec2'>) => {
 }
 
 /**
- * Animated CRT static, as a colour node to emit from a screen. `screenUV`
- * runs 0..1 across the picture. Every uniform is meant to be driven from
- * audio each frame; see the TV page for how they map to the analyser.
- * `seed` desyncs screens that share the material (e.g. per instance).
+ * A CRT tuned to a channel, as a colour node to emit from a screen, with
+ * static between channels. Every uniform is meant to be driven from audio each
+ * frame; see the TV page for how they map to the analyser.
  */
-export const createStatic = (
-	screenUV: Node<'vec2'>,
-	seed: Node<'float'> = float(0)
+export const createScreen = (
+	{ screenUV, wallUV, seed, channel, noise: snow, power }: ScreenInputs,
+	sources: ChannelSources
 ) => {
 	const uniforms = {
 		/** Seconds; drives the static's frame and the tearing. */
@@ -54,6 +74,11 @@ export const createStatic = (
 		warpPhase: uniform(0),
 		/** Bump once per warp; picks afresh which screens it hits. */
 		warpEvent: uniform(0),
+		/** Brightness of the channels' pictures. */
+		picture: uniform(0.6),
+		/** 1 while one picture is spread across every set. */
+		wall: uniform(0),
+		...createChannelUniforms(),
 	}
 
 	const scanlines = 240
@@ -64,7 +89,20 @@ export const createStatic = (
 		const p = screenUV.mul(2).sub(1)
 		const r2 = dot(p, p)
 		const curved = p.mul(r2.mul(barrel).add(1))
-		const st = curved.mul(0.5).add(0.5)
+
+		// Switching off squashes the picture to a line, then the line to a dot
+		const size = vec2(
+			smoothstep(0, 0.45, power).max(0.012),
+			smoothstep(0.35, 1, power).max(0.012)
+		)
+		const squashed = curved.div(size)
+		const lit = smoothstep(1.02, 0.98, squashed.x.abs())
+			.mul(smoothstep(1.02, 0.98, squashed.y.abs()))
+			.mul(smoothstep(0, 0.12, power))
+		// The same light in less space burns brighter
+		const squeeze = float(1).sub(size.y).mul(2.5).add(1)
+
+		const st = squashed.mul(0.5).add(0.5)
 
 		// 30 fps static; wrapped so the hash input stays small (GPU sin precision).
 		const frame = mod(floor(uniforms.time.mul(30)).add(seed.mul(131)), 997)
@@ -107,7 +145,28 @@ export const createStatic = (
 		)
 
 		// Mostly grey static, with colour fringing as chroma rises.
-		const color = mix(vec3(g), rgb, uniforms.chroma.div(3).clamp(0, 1))
+		const grains = mix(vec3(g), rgb, uniforms.chroma.div(3).clamp(0, 1))
+
+		// The picture bends and tears with the raster
+		// Pictures run top to bottom; the screen's own UVs run upwards
+		const moved = vec2(x, st.y.oneMinus())
+		const shift = vec2(x.sub(screenUV.x), screenUV.y.sub(st.y))
+		const pictureUV = mix(moved, wallUV.add(shift.mul(0.3)), uniforms.wall)
+		const picture = createPicture(
+			channel,
+			pictureUV,
+			uniforms.wall,
+			sources,
+			uniforms
+		)
+
+		// Static covers the picture on a retune, and a little always gets in
+		const cover = smoothstep(0.1, 0.6, snow)
+		const color = mix(
+			picture.mul(uniforms.picture).mul(g.mul(0.3).add(0.85)),
+			grains.mul(uniforms.brightness),
+			cover.max(0.04)
+		)
 
 		// Dark gaps between scanlines.
 		const scan = sin(st.y.mul(scanlines * Math.PI))
@@ -128,12 +187,13 @@ export const createStatic = (
 		return (
 			color
 				.mul(scan)
-				.mul(uniforms.brightness)
-				.add(bar.mul(uniforms.brightness))
+				.add(bar.mul(uniforms.brightness).mul(cover.mul(0.8).add(0.2)))
 				.mul(vignette)
 				.mul(tint)
 				.mul(streak)
 				.mul(raster)
+				.mul(lit)
+				.mul(squeeze)
 				// Emission now goes through tone mapping; lift it to stay punchy.
 				.mul(1.8)
 		)

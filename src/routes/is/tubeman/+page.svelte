@@ -1,23 +1,39 @@
 <script lang="ts">
-	import { T, useTask } from '@threlte/core/webgpu'
+	import { T } from '@threlte/core/webgpu'
 	import { OrbitControls } from '@threlte/extras/webgpu'
-	import { useAnalyser } from '#lib'
-	import Skin from './Skin.svelte'
-	import { TubeMan } from './tubeman'
+	import TubeMan from './TubeMan.svelte'
 
-	const radius = 0.3
+	const colors = [
+		'#e8322a',
+		'#f5c518',
+		'#1f6fe0',
+		'#2fb24c',
+		'#f47a1f',
+		'#8a3fd1',
+		'#ef4f9b',
+		'#14b5b0',
+	]
 
-	const analyser = useAnalyser()
-	const man = new TubeMan()
-	const { torso, leftArm, rightArm } = man
-
-	useTask((dt) => {
-		man.update(dt, {
-			bass: analyser.sampleHz(70),
-			kick: analyser.kick,
-			active: analyser.active,
-		})
-	})
+	// Rows going back from the camera, each staggered against the one in
+	// front so they don't hide each other. Neighbors are at least 6 apart.
+	const placements: [number, number][] = [
+		[-4.5, 0],
+		[4.5, 0],
+		[-6.5, -6],
+		[0, -6],
+		[6.5, -6],
+		[-11, -12],
+		[-3.5, -12],
+		[3.5, -12],
+		[11, -12],
+		[-7, -18],
+	]
+	const men = placements.map(([x, z], i) => ({
+		position: [x, 0, z] as [number, number, number],
+		rotation: (Math.random() - 0.5) * 0.7,
+		color: colors[i % colors.length],
+		options: { torsoLength: 4.6 + Math.random() * 0.8 },
+	}))
 </script>
 
 <T.AmbientLight />
@@ -25,35 +41,11 @@
 
 <T.PerspectiveCamera
 	makeDefault
-	position={[0, 3.5, 11]}
+	position={[-6.74, 2.73, 5.2]}
 >
-	<OrbitControls target={[0, 3, 0]} />
+	<OrbitControls target={[0, 3.55, -7.95]} />
 </T.PerspectiveCamera>
 
-<!-- The fan the tube is mounted on. -->
-<T.Mesh position.y={-0.25}>
-	<T.CylinderGeometry args={[radius * 1.6, radius * 1.8, 0.5, 24]} />
-	<T.MeshStandardMaterial
-		color="#222"
-		roughness={0.6}
-	/>
-</T.Mesh>
-
-<Skin
-	{radius}
-	count={torso.count}
-	spacing={torso.segment}
-	positions={torso.positions}
-/>
-<Skin
-	radius={radius * 0.7}
-	count={leftArm.count}
-	spacing={leftArm.segment}
-	positions={leftArm.positions}
-/>
-<Skin
-	radius={radius * 0.7}
-	count={rightArm.count}
-	spacing={rightArm.segment}
-	positions={rightArm.positions}
-/>
+{#each men as man, i (i)}
+	<TubeMan {...man} />
+{/each}

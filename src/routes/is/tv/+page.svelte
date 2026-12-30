@@ -22,6 +22,9 @@
 		type PointLight,
 	} from 'three/webgpu'
 	import { useAnalyser } from '#lib'
+	import { provideWebcamTexture } from '#lib/hooks/useWebcamTexture.svelte.js'
+	import { Channel, Director } from './director'
+	import { createSignals } from './signals'
 	import {
 		createContactShadowMaterial,
 		createFloorMaterial,
@@ -30,6 +33,8 @@
 
 	const analyser = useAnalyser()
 	const { scene, size } = useThrelte()
+	const webcam = provideWebcamTexture()
+	const signals = createSignals()
 
 	// "Old Television" by Nathan Sioui, CC BY 4.0 (credited on the about page).
 	const suspend = useSuspense()
@@ -90,6 +95,12 @@
 		{ leanOn: 4 },
 	]
 
+	const director = new Director(placements.length)
+
+	$effect(() => {
+		director.setAvailable(Channel.Webcam, webcam.state === 'streaming')
+	})
+
 	const tvs = $derived.by(() => {
 		const model = $gltf?.scene
 		if (!model) return
@@ -120,7 +131,12 @@
 		geometry.translate(-center.x, -bounds.min.y, -center.z)
 		const local = measure()
 
-		const { material, uniforms } = createTvMaterial(sourceMaterial)
+		const { material, uniforms, states } = createTvMaterial(
+			sourceMaterial,
+			placements.length,
+			{ webcam: webcam.texture, signals },
+			{ left: -12.5, right: 14, top: 6.5, bottom: -2.8 }
+		)
 		const mesh = new InstancedMesh(geometry, material, placements.length)
 		mesh.castShadow = true
 		mesh.receiveShadow = true
@@ -170,7 +186,7 @@
 		mesh.instanceMatrix.needsUpdate = true
 		mesh.computeBoundingSphere()
 
-		return { mesh, uniforms }
+		return { mesh, uniforms, states }
 	})
 
 	$effect(() => {
@@ -206,8 +222,15 @@
 	let glow = $state.raw<PointLight>()
 	let key = $state.raw<DirectionalLight>()
 
-	// Room light from the screens: dim cool blue at rest, white on hits.
-	const glowRest = new Color('#5f7dff')
+	// Room light from the screens: the mix of what they show, white on hits.
+	const glowMix = new Color()
+	const channelGlow = {
+		[Channel.Webcam]: new Color('#9db4ff'),
+		[Channel.Scope]: new Color('#2bff62'),
+		[Channel.Bars]: new Color('#ff9a2e'),
+		[Channel.TestCard]: new Color('#ff4fd0'),
+		[Channel.Tunnel]: new Color('#ff3b3b'),
+	}
 	const glowFlash = new Color('#f2f6ff')
 	const keyIntensity = 1.1
 
@@ -220,6 +243,8 @@
 	let warpPhase = 0
 	let warpEvent = 0
 	let warpCooldown = 2
+	let travel = 0
+	let cardShift = 0
 
 	useTask((delta) => {
 		time += delta
@@ -260,24 +285,54 @@
 		// Bass speeds up the rolling sync bar.
 		roll += delta * (0.05 + analyser.bands.bass * 0.6)
 
+		signals.update(analyser, delta)
+		director.update(delta, {
+			active: analyser.active,
+			hit: analyser.onset || analyser.kickOnset ? analyser.onsetStrength : 0,
+			listening: analyser.current !== undefined,
+		})
+
+		travel += delta * (0.4 + intensity * 1.6 + analyser.kick * 2)
+		if (analyser.kickOnset) cardShift = (cardShift + 1) % 7
+
+		// Average the sets' colours; ones that are off add no light.
+		let power = 0
+		channelGlow[Channel.Tunnel].setHSL((travel * 0.05) % 1, 1, 0.55)
+		glowMix.setRGB(0, 0, 0)
+		for (const set of director.sets) {
+			const { r, g, b } = channelGlow[set.channel]
+			glowMix.r += r * set.power
+			glowMix.g += g * set.power
+			glowMix.b += b * set.power
+			power += set.power
+		}
+		if (power > 0) glowMix.multiplyScalar(1 / power)
+		power /= director.sets.length
+
 		const brightness = 0.12 + intensity + impulse * 0.4 + flash * 0.2
 
 		if (glow) {
 			// Dim in silence, swelling with loudness, a soft bloom on hits.
 			glow.intensity =
-				6 + intensity * intensity * 80 + analyser.kick * 40 + flash * 120
-			glow.color.lerpColors(
-				glowRest,
-				glowFlash,
-				Math.min(1, flash * 0.6 + intensity * 0.2)
-			)
+				power *
+				(20 + intensity * intensity * 80 + analyser.kick * 40 + flash * 120)
+			// Ease, so a set changing channel doesn't make the room jump
+			glow.color.lerp(glowMix, 1 - Math.exp(-delta * 6))
+			glow.color.lerp(glowFlash, flash * 0.08)
 		}
 
 		// Dip the key light a touch on each flash for contrast.
 		if (key) key.intensity = keyIntensity * (1 - flash * 0.2)
 
-		const uniforms = tvs?.uniforms
-		if (!uniforms) return
+		if (!tvs) return
+		const { uniforms, states } = tvs
+		director.sets.forEach((set, i) => {
+			states[i].set(set.channel, set.noise, set.power, 0)
+		})
+		uniforms.wall.value = director.wall ? 1 : 0
+		uniforms.picture.value = 0.45 + intensity * 0.4 + impulse * 0.25
+		uniforms.travel.value = travel
+		uniforms.cardShift.value = cardShift
 		uniforms.time.value = time
 		uniforms.brightness.value = brightness
 		uniforms.tear.value = 0.004 + impulse * 0.08 + analyser.punch * 0.03
@@ -290,6 +345,7 @@
 
 	$effect(() => {
 		return () => {
+			signals.dispose()
 			contactShadowMaterial.dispose()
 			floor.material.dispose()
 			floor.reflection.dispose()

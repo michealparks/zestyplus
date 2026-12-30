@@ -1,16 +1,15 @@
 <script lang="ts">
 	import { provideWebcamTexture } from '#lib/hooks/useWebcamTexture.svelte.js'
-	import { T, useTask } from '@threlte/core/webgpu'
+	import { T } from '@threlte/core/webgpu'
 	import { createWebcamMotionMaterial } from '#lib/hooks/webcamMotion.svelte.js'
-	import { Mesh, DoubleSide } from 'three/webgpu'
+	import { Group, Mesh, DoubleSide } from 'three/webgpu'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 	import { OrbitControls, Edges } from '@threlte/extras/webgpu'
 	import Speaker from './Speaker.svelte'
-	import { useAnalyser } from '#lib'
 	import { theme } from './theme'
+	import { useTurntable } from './turntable.svelte'
 
 	const webcam = provideWebcamTexture()
-	const analyser = useAnalyser()
 
 	const mat = createWebcamMotionMaterial(webcam.texture)
 
@@ -23,18 +22,10 @@
 	})
 
 	const record = new Mesh()
+	const warp = new Group()
 	const needleShoulder = new Mesh()
 
-	let volume1 = $state(0)
-	let volume2 = $state(0)
-
-	useTask((dt) => {
-		record.rotation.y -= dt
-		needleShoulder.rotation.y -= dt / 1000
-
-		volume1 = analyser.spectrum01[0]
-		volume2 = analyser.spectrum01[8]
-	})
+	const turntable = useTurntable({ record, warp, arm: needleShoulder })
 </script>
 
 <T.PerspectiveCamera
@@ -74,7 +65,6 @@
 		position.y={0.28}
 		position.x={1.15}
 		position.z={-0.85}
-		rotation.y={-Math.PI / 20}
 		castShadow
 		receiveShadow
 	>
@@ -101,36 +91,52 @@
 	</T>
 
 	<T
-		name="record"
-		is={record}
+		is={warp}
 		position.y={0.2}
 		position.x={0.2}
-		castShadow
-		receiveShadow
 	>
-		<T.CylinderGeometry args={[1, 1, 0.02, 128]} />
 		<T
-			is={mat}
-			color="red"
-		/>
-		<Edges
-			color={theme.outline}
-			thresholdAngle={80}
-		/>
-
-		<T.Mesh
-			position.y={0.01}
+			name="record"
+			is={record}
 			castShadow
+			receiveShadow
 		>
-			<T.CylinderGeometry args={[0.35, 0.35, 0.001, 64]} />
-			<T.MeshStandardMaterial
-				roughness={0.5}
-				side={DoubleSide}
-				color={theme.label}
+			<T.CylinderGeometry args={[1, 1, 0.02, 128]} />
+			<T
+				is={mat}
+				color="red"
 			/>
-			<Edges color={theme.outline} />
-		</T.Mesh>
+			<Edges
+				color={theme.outline}
+				thresholdAngle={80}
+			/>
+
+			<T.Mesh
+				position.y={0.01}
+				castShadow
+			>
+				<T.CylinderGeometry args={[0.35, 0.35, 0.001, 64]} />
+				<T.MeshStandardMaterial
+					roughness={0.5}
+					side={DoubleSide}
+					color={theme.label}
+				/>
+				<Edges color={theme.outline} />
+			</T.Mesh>
+
+			<!-- Spectrum rings, lightly over the image on the vinyl -->
+			{#each turntable.rings as ring (ring.mesh.uuid)}
+				<T is={ring.mesh} />
+			{/each}
+		</T>
 	</T>
+
+	<!-- Power light -->
+	<T.Mesh position={[-1.2, 0.165, 0.95]}>
+		<T.CylinderGeometry args={[0.045, 0.045, 0.03, 24]} />
+		<T is={turntable.ledMaterial} />
+		<Edges color={theme.outline} />
+	</T.Mesh>
 </T.Mesh>
 
 <T.Mesh
@@ -146,14 +152,12 @@
 </T.Mesh>
 
 <Speaker
-	volume={volume1}
 	arcs={{ range: [40, 600], drum: 'kick' }}
 	position={[-3, 0, 0]}
 	rotation.y={Math.PI / 8}
 />
 
 <Speaker
-	volume={volume2}
 	arcs={{ range: [600, 12_000], drum: 'snare' }}
 	position={[3, 0, 0]}
 	rotation.y={-Math.PI / 8}

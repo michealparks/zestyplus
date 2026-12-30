@@ -7,7 +7,8 @@
 		Mesh,
 		InstancedMesh,
 		MeshPhysicalNodeMaterial,
-		MeshStandardNodeMaterial,
+		ExtrudeGeometry,
+		Shape,
 		RectAreaLightNode,
 		Data3DTexture,
 		RedFormat,
@@ -20,10 +21,10 @@
 		RenderPipeline,
 		Quaternion,
 		Vector3,
-		Euler,
 		Sprite,
 		SpriteNodeMaterial,
 		InstancedBufferAttribute,
+		DynamicDrawUsage,
 		AdditiveBlending,
 	} from 'three/webgpu'
 	import {
@@ -42,6 +43,8 @@
 		vec4,
 		cameraPosition,
 		smoothstep,
+		mix,
+		clamp,
 	} from 'three/tsl'
 
 	import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
@@ -215,10 +218,21 @@
 				quaternion.setFromUnitVectors(forward, normal)
 				stickerOwner.push(owner)
 				stickerFace.push(face)
+				// Each sticker is placed a little off: shifted and twisted by a
+				// hair, as if applied by hand.
+				const twist = new Quaternion().setFromAxisAngle(
+					forward,
+					(Math.random() - 0.5) * 0.04
+				)
+				const nudge = new Vector3(
+					(Math.random() - 0.5) * 0.024,
+					(Math.random() - 0.5) * 0.024,
+					0
+				).applyQuaternion(quaternion)
 				stickerLocal.push(
 					new Matrix4().compose(
-						normal.clone().multiplyScalar(0.5),
-						quaternion,
+						normal.clone().multiplyScalar(0.5).add(nudge),
+						quaternion.clone().multiply(twist),
 						unitScale
 					)
 				)
@@ -234,9 +248,31 @@
 	 * laid out row by row; turns scatter them.
 	 */
 	const lowHz = 40
-	const highHz = 12_000
+	// Most music has little up top, so stop where there's still plenty.
+	const highHz = 8_000
 	const stickerHz = new Float32Array(stickerCount)
 	const stickerLevel = new Float32Array(stickerCount)
+	/**
+	 * Stickers flash when their band jumps above where it's been lately, and
+	 * fade after, so steady sound (held notes, pads) leaves them dark.
+	 */
+	/** Each sticker's band, averaged over the last moment. */
+	const stickerAverage = new Float32Array(stickerCount)
+	/** How quickly that average catches up, per second. */
+	const stickerAverageRate = 2
+	/**
+	 * Each sticker's biggest recent jump. Measuring against it lets treble
+	 * stickers flash as often as bass ones.
+	 */
+	const stickerPeak = new Float32Array(stickerCount)
+	/** How long (s) a sticker's peak jump takes to fade by about two thirds. */
+	const stickerPeakDecay = 5
+	/** The smallest a peak jump can be, so faint flicker stays dark. */
+	const stickerPeakFloor = 0.06
+	/** How quickly a lit sticker fades back, per second. */
+	const stickerFade = 2.5
+	/** Half-width of the band each sticker averages, as a frequency ratio. */
+	const stickerBandSpread = 2 ** (1 / 6)
 	{
 		const slot = (i: number) => {
 			const p = new Vector3().setFromMatrixPosition(cubieBase[stickerOwner[i]])
@@ -256,26 +292,115 @@
 
 	const cubies = new InstancedMesh(
 		new RoundedBoxGeometry(0.98, 0.98, 0.98, 4, 0.06),
+		// Satin black plastic, like a real cube's body.
 		new MeshPhysicalNodeMaterial({
-			color: 0x0a0a0c,
-			roughness: 0.35,
-			metalness: 0.2,
-			clearcoat: 1,
-			clearcoatRoughness: 0.08,
+			color: 0x111114,
+			roughness: 0.45,
+			metalness: 0,
+			clearcoat: 0.25,
+			clearcoatRoughness: 0.35,
 		}),
 		cubieCount
 	)
 	cubies.frustumCulled = false
 
-	const stickerGlow = uniform(0.5)
-	const stickerMaterial = new MeshStandardNodeMaterial({
-		roughness: 0.25,
-		metalness: 0,
+	// Stickers: thin vinyl squares with rounded corners, covering most of the
+	// face and leaving a slim black border, as on a real cube.
+	const stickerSize = 0.86
+	const stickerCorner = 0.08
+	const stickerThickness = 0.008
+	const stickerShape = (() => {
+		const h = stickerSize / 2
+		const r = stickerCorner
+		const shape = new Shape()
+		shape.moveTo(-h + r, -h)
+		shape.lineTo(h - r, -h)
+		shape.quadraticCurveTo(h, -h, h, -h + r)
+		shape.lineTo(h, h - r)
+		shape.quadraticCurveTo(h, h, h - r, h)
+		shape.lineTo(-h + r, h)
+		shape.quadraticCurveTo(-h, h, -h, h - r)
+		shape.lineTo(-h, -h + r)
+		shape.quadraticCurveTo(-h, -h, -h + r, -h)
+		return shape
+	})()
+	const stickerGeometry = new ExtrudeGeometry(stickerShape, {
+		depth: stickerThickness,
+		bevelEnabled: true,
+		bevelThickness: 0.002,
+		bevelSize: 0.002,
+		bevelSegments: 2,
+		curveSegments: 6,
 	})
-	stickerMaterial.emissiveNode = instanceColor.mul(stickerGlow)
+	// Sit flat on the cubie's face, which is 0.01 inside the sticker origin.
+	stickerGeometry.translate(0, 0, -0.01)
+
+	/**
+	 * Hand-applied stickers are never quite identical: each one varies a
+	 * touch in shine and shade.
+	 */
+	const stickerShade = Float32Array.from(
+		{ length: stickerCount },
+		() => 0.94 + Math.random() * 0.1
+	)
+	const stickerRoughness = instancedBufferAttribute(
+		new InstancedBufferAttribute(
+			Float32Array.from(
+				{ length: stickerCount },
+				() => 0.28 + Math.random() * 0.14
+			),
+			1
+		)
+	)
+
+	const stickerGlow = uniform(0.5)
+	// Vinyl with a light laminate sheen.
+	const stickerMaterial = new MeshPhysicalNodeMaterial({
+		metalness: 0,
+		clearcoat: 0.4,
+		clearcoatRoughness: 0.2,
+	})
+	stickerMaterial.roughnessNode = stickerRoughness
+	/**
+	 * How lit each sticker is by the music, kept apart from its color: the
+	 * sticker always shows its true color, and the glow adds light on top.
+	 */
+	const stickerLit = new InstancedBufferAttribute(
+		new Float32Array(stickerCount),
+		1
+	)
+	stickerLit.setUsage(DynamicDrawUsage)
+	/** A faint glow at rest, so colors stay readable in the dark fog. */
+	const stickerRestingGlow = 0.05
+	/**
+	 * Resting stickers show their color muted, so a flash stands well clear
+	 * of them.
+	 */
+	const stickerRestingShade = 0.6
+	/** How bright a music flash, and a hat sparkle, get. */
+	const stickerFlashGain = 6.5
+	const stickerSparkleGain = 3
+	/** How far a full flash runs toward white, so it reads as white-hot. */
+	const stickerWhiteHot = 0.45
+
+	{
+		const lit = instancedBufferAttribute(stickerLit) as Node<'float'>
+		// Glow in the face's full color (the instance color is muted).
+		const faceColor = instanceColor.div(stickerRestingShade)
+		// Brighter flashes run toward a white-hot core.
+		const flashColor = mix(
+			faceColor,
+			vec3(1, 1, 1),
+			clamp(lit.mul(0.12), 0, stickerWhiteHot)
+		)
+		stickerMaterial.emissiveNode = faceColor
+			.mul(stickerRestingGlow)
+			.mul(stickerGlow)
+			.add(flashColor.mul(lit))
+	}
 
 	const stickers = new InstancedMesh(
-		new RoundedBoxGeometry(0.78, 0.78, 0.04, 2, 0.015),
+		stickerGeometry,
 		stickerMaterial,
 		stickerCount
 	)
@@ -406,9 +531,16 @@
 	motes.count = moteCount
 	motes.frustumCulled = false
 
-	/** The whole cube's slow tumble as it falls. */
-	const tumble = new Euler()
+	/** The whole cube's tumble as it falls. */
+	const tumble = new Quaternion()
 	const cubeRoot = new Matrix4()
+	const tumbleAxis = new Vector3()
+	const tumbleStep = new Quaternion()
+	let tumbleTime = 0
+	/** Tumble speed (radians per second) at the resting fall speed. */
+	const tumbleSpeed = 0.9
+	/** Extra spin a kick adds for a moment. */
+	const tumbleKick = 0.6
 	/** How far the lights have risen, wrapped to lightSpan. */
 	let lightTravel = 0
 
@@ -431,9 +563,8 @@
 	}
 
 	let turn: Turn | undefined
-	/** A kick that arrived mid-turn, played right after. */
-	let queuedTurns = 0
 	let sinceTurn = 0
+	let sinceKick = 0
 	let lastAxis = -1
 	let lastLayer = 0
 
@@ -499,6 +630,9 @@
 	})
 
 	const volumetricLightingIntensity = uniform(1)
+	/** How bright the fog is at rest, and how much it swells with the music. */
+	const fogBase = 0.5
+	const fogSwell = 0.25
 	const bloomStrength = uniform(0.6)
 
 	const volumetricLayer = new Layers()
@@ -522,8 +656,8 @@
 
 		const blurredVolumetricPass = gaussianBlur(volumetricPass, uniform(1))
 
-		// Only the bright stickers clear the threshold.
-		const bloomPass = bloom(sceneColor, 1, 0.4, 0.5)
+		// Only lit stickers clear the threshold, so resting ones don't bloom.
+		const bloomPass = bloom(sceneColor, 1, 0.4, 0.75)
 		bloomPass.strength = bloomStrength
 
 		postProcessing.outputNode = sceneColor
@@ -551,11 +685,21 @@
 	let spread = 1
 	let glow = 0
 	let orbitSpeed = 0.06
+	/** How far the camera circles from the cube. */
+	const orbitRadius = 12
 	let fallSpeed = 3
 	const lightLevels = [0, 0, 0]
 
-	/** Shortest gap between turns, so busy drums don't machine-gun them. */
-	const minTurnGap = 0.9
+	/** Shortest gap between turns, so they don't come on every kick. */
+	const minTurnGap = 1.2
+	/** Chance a kick turns the cube: soft kicks, and the hardest. */
+	const softKickChance = 0.35
+	const hardKickChance = 0.85
+	/** Turn length, quick enough to land with its beat; shorter when loud. */
+	const turnDurationQuiet = 0.45
+	const turnDurationLoud = 0.3
+	/** With no kicks for this long, the cube turns on its own now and then. */
+	const idleAfter = 3
 
 	useTask((dt) => {
 		const energy = analyser.energyCurve
@@ -569,25 +713,42 @@
 		lightTravel = (lightTravel + fallSpeed * dt) % lightSpan
 		moteRise.value = (moteRise.value + fallSpeed * dt) % moteRiseWrap
 
-		tumble.x += dt * 0.07
-		tumble.y += dt * 0.11
-		tumble.z += dt * 0.04
-		cubeRoot.makeRotationFromEuler(tumble)
+		// Tumble like something falling: spin about an axis that slowly
+		// wanders, so it never settles into one neat rotation, faster as the
+		// fall speeds up and with a jolt on each kick.
+		tumbleTime += dt
+		tumbleAxis
+			.set(
+				Math.sin(tumbleTime * 0.23) + 0.6,
+				Math.cos(tumbleTime * 0.17) + 0.9,
+				Math.sin(tumbleTime * 0.31 + 1) * 0.7
+			)
+			.normalize()
+		const spin = tumbleSpeed * (fallSpeed / 3) + kick * tumbleKick
+		tumble.premultiply(tumbleStep.setFromAxisAngle(tumbleAxis, spin * dt))
+		cubeRoot.makeRotationFromQuaternion(tumble)
 
-		// Turns: kicks ask for one, at most every minTurnGap, and an idle
+		// Turns start right on a kick, never late: a kick mid-turn or too
+		// soon after one is skipped, and the rest only turn the cube some of
+		// the time, harder kicks more often. With no kicks at all, an idle
 		// turn now and then keeps the cube solving itself in the quiet.
-		if (analyser.kickOnset) queuedTurns = 1
-
 		sinceTurn += dt
-		const turnDuration = 0.7 - energy * 0.2
+		sinceKick += dt
+		const free = !turn && sinceTurn >= minTurnGap
 
-		if (!turn && sinceTurn > minTurnGap) {
-			if (queuedTurns > 0) {
-				queuedTurns = 0
-				startTurn(turnDuration)
-			} else if (sinceTurn > 2.5) {
-				startTurn(0.9)
+		if (analyser.kickOnset) {
+			sinceKick = 0
+			// The envelope jumps to about 0.6..1 on a hit, by how hard it was.
+			const strength = Math.min(1, Math.max(0, (kick - 0.6) / 0.4))
+			const chance =
+				softKickChance + (hardKickChance - softKickChance) * strength
+			if (free && Math.random() < chance) {
+				startTurn(
+					turnDurationQuiet + (turnDurationLoud - turnDurationQuiet) * energy
+				)
 			}
+		} else if (free && sinceKick > idleAfter && sinceTurn > idleAfter) {
+			startTurn(0.9)
 		}
 
 		let lift = 0
@@ -635,7 +796,7 @@
 		hue = (hue + dt * 0.01) % 1
 		updatePalette()
 
-		if (analyser.hatOnset && Math.random() < 0.3) {
+		if (analyser.hatOnset && Math.random() < 0.6) {
 			stickerFlash[Math.floor(Math.random() * stickerCount)] = 1
 		}
 
@@ -647,29 +808,54 @@
 			)
 			stickers.setMatrixAt(i, stickerMatrix)
 
-			// Rise quickly, fade slowly. Ignore the quiet floor, then add
-			// contrast, so a sticker is either resting or clearly lit.
-			const raw = Math.max(0, (analyser.sampleHz(stickerHz[i]) - 0.15) / 0.85)
-			const target = raw ** 1.3
-			stickerLevel[i] = follow(
-				stickerLevel[i],
-				target,
-				target > stickerLevel[i] ? 14 : 4,
+			// Average a small band around the sticker's frequency, which is
+			// steadier than one exact frequency.
+			const hz = stickerHz[i]
+			const band =
+				(analyser.sampleHz(hz / stickerBandSpread) +
+					analyser.sampleHz(hz) +
+					analyser.sampleHz(hz * stickerBandSpread)) /
+				3
+
+			// How far the band just jumped above where it's been lately,
+			// against this sticker's biggest recent jump.
+			const jump = Math.max(0, band - stickerAverage[i])
+			stickerAverage[i] = follow(
+				stickerAverage[i],
+				band,
+				stickerAverageRate,
 				dt
 			)
+			stickerPeak[i] = Math.max(
+				jump,
+				stickerPeak[i] * Math.exp(-dt / stickerPeakDecay),
+				stickerPeakFloor
+			)
+			const target = Math.max(0, (jump / stickerPeak[i] - 0.25) / 0.75)
+
+			// Flash up on a jump, then fade out.
+			stickerLevel[i] =
+				target > stickerLevel[i]
+					? follow(stickerLevel[i], target, 20, dt)
+					: follow(stickerLevel[i], 0, stickerFade, dt)
 
 			stickerFlash[i] *= flashDecay
+			// The sticker's true color, and separately how lit it is.
 			stickerColor
 				.copy(faceColors[stickerFace[i]])
-				.multiplyScalar(0.12 + stickerLevel[i] * 4 + stickerFlash[i] * 1.5)
+				.multiplyScalar(stickerShade[i] * stickerRestingShade)
 			stickers.setColorAt(i, stickerColor)
+			stickerLit.array[i] =
+				stickerLevel[i] * stickerFlashGain +
+				stickerFlash[i] * stickerSparkleGain
 		}
 		stickers.instanceMatrix.needsUpdate = true
 		if (stickers.instanceColor) stickers.instanceColor.needsUpdate = true
+		stickerLit.needsUpdate = true
 
 		glow = follow(glow, energy * 0.6 + kick * 0.4, 3, dt)
 		stickerGlow.value = 0.5 + glow * 0.3
-		bloomStrength.value = 0.35 + glow * 0.25
+		bloomStrength.value = 0.55 + glow * 0.3
 
 		// Lights: bass, mids and highs, in three of the face colors. They're
 		// spaced around the cube and up the span, and fade in at the bottom
@@ -692,15 +878,16 @@
 			light.color.copy(faceColors[i * 2])
 			light.intensity = (6 + lightLevels[i] * 10) * fade
 		}
-		volumetricLightingIntensity.value = 0.7 + glow * 0.3
+		// Fog brightness: kept subtle, swelling a little with the music.
+		volumetricLightingIntensity.value = fogBase + glow * fogSwell
 
 		// A slow orbit that picks up a little with the music.
 		orbitSpeed = follow(orbitSpeed, 0.06 + energy * 0.1, 0.5, dt)
 		orbit += dt * orbitSpeed
 		camera.current.position.set(
-			Math.sin(orbit) * 8.5,
+			Math.sin(orbit) * orbitRadius,
 			1.5 + Math.sin(orbit * 0.37) * 2.5,
-			Math.cos(orbit) * 8.5
+			Math.cos(orbit) * orbitRadius
 		)
 		camera.current.lookAt(0, 0, 0)
 	})
