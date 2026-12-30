@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { hueShift, useAnalyser } from '#lib'
+	import { useAnalyser } from '#lib'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		Color,
 		Matrix4,
 		Mesh,
 		InstancedMesh,
-		OctahedronGeometry,
+		MeshPhysicalNodeMaterial,
 		MeshStandardNodeMaterial,
 		RectAreaLightNode,
 		Data3DTexture,
@@ -22,6 +22,8 @@
 		MeshStandardMaterial,
 		Layers,
 		RenderPipeline,
+		Quaternion,
+		Vector3,
 	} from 'three/webgpu'
 	import {
 		vec3,
@@ -32,23 +34,42 @@
 		uniform,
 		screenCoordinate,
 		pass,
+		instanceColor,
 	} from 'three/tsl'
 
 	import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
 	import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js'
+	import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 	import { bayer16 } from 'three/addons/tsl/math/Bayer.js'
 	import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js'
+	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 	import type Node from 'three/src/nodes/core/Node.js'
 
-	const { camera, scene, renderer, renderMode, renderStage, size } =
+	const { camera, scene, renderer, autoRender, renderStage, size } =
 		useThrelte()
 
-	$effect(() => {
-		renderMode.set('manual')
-		return () => renderMode.set('always')
-	})
+	// The pipeline below renders the scene, so skip Threlte's own render.
+	autoRender.set(false)
+	$effect(() => () => autoRender.set(true))
+
+	const analyser = useAnalyser()
 
 	const LAYER_VOLUMETRIC_LIGHTING = 10
+
+	// ---- Palette ----
+
+	/** Six face colors, evenly spaced around a slowly drifting hue. */
+	const faceColors = Array.from({ length: 6 }, () => new Color())
+	let hue = Math.random()
+
+	const updatePalette = () => {
+		for (const [i, color] of faceColors.entries()) {
+			color.setHSL((hue + i / 6) % 1, 1, 0.5)
+		}
+	}
+	updatePalette()
+
+	// ---- Volumetric fog ----
 
 	function createTexture3D() {
 		let i = 0
@@ -89,11 +110,8 @@
 		return texture
 	}
 
-	const analyser = useAnalyser()
-
 	RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init())
 
-	// Volumetric Fog Area
 	const noiseTexture3D = createTexture3D()
 
 	const smokeAmount = uniform(3.5)
@@ -131,28 +149,21 @@
 	volumetricMesh.layers.disableAll()
 	volumetricMesh.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
 
-	// Objects
-	const rectLight1 = new RectAreaLight(0xff0000, 5, 4, 10)
-	rectLight1.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
-	rectLight1.position.set(0, -10, 0)
-	rectLight1.lookAt(0, 0, 0)
+	// ---- Light panels ----
 
-	const rectLight2 = new RectAreaLight(0x00ff00, 5, 4, 10)
-	rectLight2.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
-	rectLight2.position.set(-10, 0, 0)
-	rectLight2.lookAt(0, 0, 0)
+	/** One panel per light; each takes a face color and a frequency band. */
+	const panels = [
+		new Vector3(0, -10, 0),
+		new Vector3(-10, 0, 0),
+		new Vector3(0, 0, -10),
+	].map((position) => {
+		const light = new RectAreaLight(0xffffff, 5, 4, 10)
+		light.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
+		light.position.copy(position)
+		light.lookAt(0, 0, 0)
 
-	const rectLight3 = new RectAreaLight(0x0000ff, 5, 4, 10)
-	rectLight3.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
-	rectLight3.position.set(0, 0, -10)
-	rectLight3.lookAt(0, 0, 0)
-
-	const createRectLightMesh = (rectLight: RectAreaLight) => {
 		const geometry = new PlaneGeometry(4, 10)
-		const frontMaterial = new MeshBasicMaterial({
-			color: rectLight.color,
-			side: BackSide,
-		})
+		const frontMaterial = new MeshBasicMaterial({ side: BackSide })
 		const backMaterial = new MeshStandardMaterial({ color: 0x111111 })
 
 		const backSide = new Mesh(geometry, backMaterial)
@@ -161,15 +172,176 @@
 		const frontSide = new Mesh(geometry, frontMaterial)
 		frontSide.position.set(0, 0, 0.01)
 
-		rectLight.add(backSide)
-		rectLight.add(frontSide)
+		light.add(backSide)
+		light.add(frontSide)
+
+		return { light, frontMaterial }
+	})
+
+	// ---- The cube ----
+
+	/** Each cubie's resting transform: an exact 90° rotation and grid position. */
+	const cubieBase: Matrix4[] = []
+	for (let x = -1; x <= 1; x += 1) {
+		for (let y = -1; y <= 1; y += 1) {
+			for (let z = -1; z <= 1; z += 1) {
+				// The core is never seen.
+				if (x === 0 && y === 0 && z === 0) continue
+				cubieBase.push(new Matrix4().makeTranslation(x, y, z))
+			}
+		}
+	}
+	const cubieCount = cubieBase.length
+	const cubieWorld = cubieBase.map(() => new Matrix4())
+
+	const faceNormals = [
+		new Vector3(1, 0, 0),
+		new Vector3(-1, 0, 0),
+		new Vector3(0, 1, 0),
+		new Vector3(0, -1, 0),
+		new Vector3(0, 0, 1),
+		new Vector3(0, 0, -1),
+	]
+
+	/** Stickers ride on a cubie, and keep the color of the face they began on. */
+	const stickerOwner: number[] = []
+	const stickerLocal: Matrix4[] = []
+	const stickerFace: number[] = []
+	{
+		const position = new Vector3()
+		const quaternion = new Quaternion()
+		const unitScale = new Vector3(1, 1, 1)
+		const forward = new Vector3(0, 0, 1)
+
+		for (const [owner, base] of cubieBase.entries()) {
+			position.setFromMatrixPosition(base)
+			for (const [face, normal] of faceNormals.entries()) {
+				if (position.dot(normal) !== 1) continue
+				quaternion.setFromUnitVectors(forward, normal)
+				stickerOwner.push(owner)
+				stickerFace.push(face)
+				stickerLocal.push(
+					new Matrix4().compose(
+						normal.clone().multiplyScalar(0.48),
+						quaternion,
+						unitScale
+					)
+				)
+			}
+		}
+	}
+	const stickerCount = stickerOwner.length
+	const stickerFlash = new Float32Array(stickerCount)
+
+	const cubies = new InstancedMesh(
+		new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.08),
+		new MeshPhysicalNodeMaterial({
+			color: 0x0a0a0c,
+			roughness: 0.35,
+			metalness: 0.2,
+			clearcoat: 1,
+			clearcoatRoughness: 0.08,
+		}),
+		cubieCount
+	)
+	cubies.frustumCulled = false
+
+	const stickerGlow = uniform(0.5)
+	const stickerMaterial = new MeshStandardNodeMaterial({
+		roughness: 0.25,
+		metalness: 0,
+	})
+	stickerMaterial.emissiveNode = instanceColor.mul(stickerGlow)
+
+	const stickers = new InstancedMesh(
+		new RoundedBoxGeometry(0.78, 0.78, 0.04, 2, 0.015),
+		stickerMaterial,
+		stickerCount
+	)
+	stickers.frustumCulled = false
+
+	// Create instanceColor before the material compiles.
+	for (let i = 0; i < stickerCount; i += 1) {
+		stickers.setColorAt(i, faceColors[stickerFace[i]])
 	}
 
-	createRectLightMesh(rectLight1)
-	createRectLightMesh(rectLight2)
-	createRectLightMesh(rectLight3)
+	// ---- Turns ----
 
-	// Post-Processing
+	const axes = [
+		new Vector3(1, 0, 0),
+		new Vector3(0, 1, 0),
+		new Vector3(0, 0, 1),
+	]
+
+	interface Turn {
+		axis: number
+		layer: number
+		/** Full turn angle: ±90°, sometimes ±180°. */
+		angle: number
+		/** Progress, 0..1. */
+		t: number
+		duration: number
+	}
+
+	let turn: Turn | undefined
+	/** Hits that arrived mid-turn, played right after. */
+	let queuedTurns = 0
+	let sinceTurn = 0
+	let lastAxis = -1
+	let lastLayer = 0
+
+	/** Which cubies are in the turning layer. */
+	const turning = new Uint8Array(cubieCount)
+	const turnRotation = new Matrix4()
+
+	const startTurn = (duration: number) => {
+		let axis: number
+		let layer: number
+		// Never turn the same layer twice in a row; it can look like an undo.
+		do {
+			axis = Math.floor(Math.random() * 3)
+			layer = Math.floor(Math.random() * 3) - 1
+		} while (axis === lastAxis && layer === lastLayer)
+		lastAxis = axis
+		lastLayer = layer
+
+		for (let i = 0; i < cubieCount; i += 1) {
+			turning[i] =
+				Math.round(cubieBase[i].elements[12 + axis]) === layer ? 1 : 0
+		}
+
+		const double = Math.random() < 0.15
+		const direction = Math.random() < 0.5 ? 1 : -1
+
+		turn = {
+			axis,
+			layer,
+			angle: direction * (Math.PI / 2) * (double ? 2 : 1),
+			t: 0,
+			duration: double ? duration * 1.5 : duration,
+		}
+		sinceTurn = 0
+	}
+
+	const finishTurn = (finished: Turn) => {
+		turnRotation.makeRotationAxis(axes[finished.axis], finished.angle)
+		for (let i = 0; i < cubieCount; i += 1) {
+			if (!turning[i]) continue
+			const base = cubieBase[i].premultiply(turnRotation)
+			// Every entry of a 90° turn on the grid is an integer: snap away drift.
+			const e = base.elements
+			for (let k = 0; k < 16; k += 1) e[k] = Math.round(e[k])
+		}
+	}
+
+	/** Snaps in fast, overshoots a touch, and settles. */
+	const easeOutBack = (t: number) => {
+		const c1 = 1.4
+		const c3 = c1 + 1
+		return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+	}
+
+	// ---- Post-processing ----
 
 	const postProcessing = new RenderPipeline(renderer)
 
@@ -177,198 +349,160 @@
 		postProcessing.renderer.setSize($size.width, $size.height)
 	})
 
-	// Layers
-
 	const volumetricLightingIntensity = uniform(1)
+	const bloomStrength = uniform(0.6)
 
 	const volumetricLayer = new Layers()
 	volumetricLayer.disableAll()
 	volumetricLayer.enable(LAYER_VOLUMETRIC_LIGHTING)
 
-	// Scene Pass
-
 	$effect(() => {
 		if (!$camera) return
 
 		const scenePass = pass(scene, $camera)
+		const sceneColor = scenePass.getTextureNode()
 		const sceneDepth = scenePass.getTextureNode('depth')
 
-		// Material - Apply occlusion depth of volumetric lighting based on the scene depth
-
+		// Occlude the fog with the scene's depth.
 		volumetricMaterial.depthNode = sceneDepth.sample(screenUV)
-
-		// Volumetric Lighting Pass
 
 		const volumetricPass = pass(scene, $camera, { depthBuffer: false })
 		volumetricPass.setLayers(volumetricLayer)
 		volumetricPass.setResolutionScale(0.25)
 
-		// Compose and Denoise
+		const blurredVolumetricPass = gaussianBlur(volumetricPass, uniform(0.6))
 
-		const denoiseStrength = uniform(0.6)
+		// Only the bright stickers and panels clear the threshold.
+		const bloomPass = bloom(sceneColor, 1, 0.4, 0.5)
+		bloomPass.strength = bloomStrength
 
-		const blurredVolumetricPass = gaussianBlur(volumetricPass, denoiseStrength)
+		postProcessing.outputNode = sceneColor
+			.add(bloomPass)
+			.add(blurredVolumetricPass.mul(volumetricLightingIntensity))
 
-		const scenePassColor = scenePass.add(
-			blurredVolumetricPass.mul(volumetricLightingIntensity)
-		)
-
-		postProcessing.outputNode = scenePassColor
+		return () => {
+			scenePass.dispose()
+			volumetricPass.dispose()
+			bloomPass.dispose()
+		}
 	})
 
-	//
+	// ---- Frame ----
 
-	const numInstances = 200
-	const mesh = new InstancedMesh(
-		new OctahedronGeometry(1),
-		new MeshStandardNodeMaterial({
-			roughness: 0.05,
-			color: 'white',
-		}),
-		numInstances
-	)
-	mesh.frustumCulled = false
+	const stickerColor = new Color()
+	const stickerMatrix = new Matrix4()
+	let orbit = Math.random() * Math.PI * 2
 
-	const cameraMatrix = new Matrix4()
-		.makeRotationX(0.005)
-		.multiply(new Matrix4().makeRotationY(0.005))
-		.multiply(new Matrix4().makeRotationZ(0.005))
-	const matrix = new Matrix4()
+	useTask((dt) => {
+		const energy = analyser.energyCurve
+		const kick = analyser.kick
 
-	let index = 0
+		// Turns: one per kick or snare, and an idle turn now and then so the
+		// cube keeps solving itself in the quiet.
+		if (analyser.kickOnset || analyser.snareOnset) {
+			queuedTurns = Math.min(queuedTurns + 1, 2)
+		}
 
-	// Total voxels inside a cube of radius r (side = 2r+1)
-	const cubeCount = (r: number) => {
-		const s = 2 * r + 1
-		return s * s * s
-	}
+		sinceTurn += dt
+		const turnDuration = analyser.active ? 0.32 - energy * 0.12 : 0.6
 
-	// Map k (0..perim-1) to a point on the perimeter of an s×s square at radius r (no duplicates)
-	const perimeterXY = (k: number, r: number) => {
-		const s = 2 * r + 1
-
-		// top edge: y = +r, x = -r..+r   (length s)
-		if (k < s) return { x: -r + k, y: r }
-		k -= s
-
-		// right edge: x = +r, y = r-1..-r  (length s-1)
-		if (k < s - 1) return { x: r, y: r - 1 - k }
-		k -= s - 1
-
-		// bottom edge: y = -r, x = r-1..-r  (length s-1)
-		if (k < s - 1) return { x: r - 1 - k, y: -r }
-		k -= s - 1
-
-		// left edge: x = -r, y = -r+1..r-1 (length s-2)
-		return { x: -r, y: -r + 1 + k }
-	}
-
-	const cubeTranslation = (index_: number, n: number) => {
-		// Find the smallest r such that (2r+1)^3 > index_
-		let r = Math.ceil((Math.cbrt(index_ + 1) - 1) / 2)
-		if (r < 0) r = 0
-
-		// Fix any floating rounding edge cases
-		while (cubeCount(r) <= index_) r++
-		while (r > 0 && cubeCount(r - 1) > index_) r--
-
-		// Offset within this shell
-		const prev = r === 0 ? 0 : cubeCount(r - 1)
-		let offset = index_ - prev
-
-		let x: number, y: number, z: number
-
-		if (r === 0) {
-			// center voxel
-			x = 0
-			y = 0
-			z = 0
-		} else {
-			const s = 2 * r + 1
-
-			// Shell enumeration order:
-			// 1) top face z=+r (all s*s)
-			// 2) middle slices z=+r-1 .. -r+1 (perimeter only)
-			// 3) bottom face z=-r (all s*s)
-
-			const topCount = s * s
-			if (offset < topCount) {
-				z = r
-				x = (offset % s) - r
-				y = ((offset / s) | 0) - r
-			} else {
-				offset -= topCount
-
-				const perim = 8 * r // perimeter points per middle slice
-				const midSlices = s - 2 // number of middle z slices
-				const midCount = midSlices * perim
-
-				if (offset < midCount) {
-					const slice = (offset / perim) | 0
-					const inSlice = offset - slice * perim
-
-					z = r - 1 - slice
-					const p = perimeterXY(inSlice, r)
-					x = p.x
-					y = p.y
-				} else {
-					offset -= midCount
-					z = -r
-					x = (offset % s) - r
-					y = ((offset / s) | 0) - r
-				}
+		if (!turn) {
+			if (queuedTurns > 0) {
+				queuedTurns -= 1
+				startTurn(turnDuration)
+			} else if (sinceTurn > (analyser.active ? 1.5 : 1.2)) {
+				startTurn(turnDuration)
 			}
 		}
 
-		matrix.makeTranslation(x * n, y * n, z * n)
-	}
-
-	const color = new Color().setHSL(Math.random(), 0.8, 1)
-
-	while (index < numInstances) {
-		cubeTranslation(index, 1)
-		mesh.setMatrixAt(index, matrix)
-
-		index += 1
-	}
-
-	let x = 0
-	let colorIndex = 0
-	let colorIndex2 = 0
-
-	useTask((dt) => {
-		x += dt
-		camera.current.applyMatrix4(cameraMatrix)
-
-		for (let index = 0; index < numInstances; index += 1) {
-			cubeTranslation(
-				index,
-				1 + (Math.sin(x) * 0.01 * analyser.logSmooth01[32]) / 30
+		let lift = 0
+		if (turn) {
+			turn.t = Math.min(1, turn.t + dt / turn.duration)
+			turnRotation.makeRotationAxis(
+				axes[turn.axis],
+				turn.angle * easeOutBack(turn.t)
 			)
-			mesh.setMatrixAt(index, matrix)
+			// Outer layers pull out a little as they turn.
+			lift = turn.layer * Math.sin(Math.PI * turn.t) * 0.15
+
+			if (turn.t >= 1) {
+				finishTurn(turn)
+				turn = undefined
+				lift = 0
+			}
 		}
 
-		mesh.instanceMatrix.needsUpdate = true
+		// Bass pushes the cubies apart; kicks punch them out further.
+		const spread = 1.06 + analyser.sampleHz(70) * 0.35 + kick * 0.25
 
-		if (analyser.level >= 0.3) {
-			const newColor = hueShift(color, colorIndex2)
-			mesh.setColorAt(colorIndex, newColor)
-			colorIndex += 1
-			colorIndex2 += 10
-			colorIndex %= numInstances
+		for (let i = 0; i < cubieCount; i += 1) {
+			const world = cubieWorld[i].copy(cubieBase[i])
+			if (turn && turning[i]) world.premultiply(turnRotation)
+
+			const e = world.elements
+			e[12] *= spread
+			e[13] *= spread
+			e[14] *= spread
+			if (turn && turning[i]) e[12 + turn.axis] += lift
+
+			cubies.setMatrixAt(i, world)
+		}
+		cubies.instanceMatrix.needsUpdate = true
+
+		// Stickers: drifting palette, and hats sparkle a couple at random.
+		hue = (hue + dt * 0.02) % 1
+		updatePalette()
+
+		if (analyser.hatOnset) {
+			for (let n = 0; n < 2; n += 1) {
+				stickerFlash[Math.floor(Math.random() * stickerCount)] = 1
+			}
 		}
 
-		if (mesh.instanceColor) {
-			mesh.instanceColor.needsUpdate = true
+		const flashDecay = Math.exp(-dt * 6)
+		for (let i = 0; i < stickerCount; i += 1) {
+			stickerMatrix.multiplyMatrices(
+				cubieWorld[stickerOwner[i]],
+				stickerLocal[i]
+			)
+			stickers.setMatrixAt(i, stickerMatrix)
+
+			stickerFlash[i] *= flashDecay
+			stickerColor
+				.copy(faceColors[stickerFace[i]])
+				.multiplyScalar(1 + stickerFlash[i] * 4)
+			stickers.setColorAt(i, stickerColor)
 		}
+		stickers.instanceMatrix.needsUpdate = true
+		if (stickers.instanceColor) stickers.instanceColor.needsUpdate = true
+
+		stickerGlow.value = 0.12 + energy * 0.3 + kick * 0.6
+		bloomStrength.value = 0.35 + kick * 0.5
+
+		// Panels: bass, mids and highs, in three of the face colors.
+		const { bands } = analyser
+		const levels = [bands.bass, bands.mid, bands.treble]
+		for (const [i, { light, frontMaterial }] of panels.entries()) {
+			light.color.copy(faceColors[i * 2])
+			light.intensity = 2 + levels[i] * 10
+			frontMaterial.color
+				.copy(light.color)
+				.multiplyScalar(0.3 + levels[i] * 0.7)
+		}
+		volumetricLightingIntensity.value = 0.7 + kick * 0.6
+
+		// Orbit, faster with the music, with a little push-in on kicks.
+		orbit += dt * (0.12 + energy * 0.35)
+		const radius = 8.5 - kick * 0.4
+		camera.current.position.set(
+			Math.sin(orbit) * radius,
+			1.5 + Math.sin(orbit * 0.37) * 2.5,
+			Math.cos(orbit) * radius
+		)
+		camera.current.lookAt(0, 0, 0)
 	})
 
-	useTask(
-		() => {
-			postProcessing.render()
-		},
-		{ stage: renderStage }
-	)
+	useTask(() => postProcessing.render(), { stage: renderStage })
 </script>
 
 <T.PerspectiveCamera
@@ -378,7 +512,7 @@
 	oncreate={(ref) => ref.lookAt(0, 0, 0)}
 />
 
-<T.AmbientLight intensity={0.3} />
+<T.AmbientLight intensity={0.15} />
 <T.DirectionalLight
 	intensity={1}
 	position={[0, 3, 0]}
@@ -392,10 +526,11 @@
 	position={[2, 1, 2]}
 />
 
-<T is={mesh} />
+<T is={cubies} />
+<T is={stickers} />
 
-<T is={rectLight1}></T>
-<T is={rectLight2}></T>
-<T is={rectLight3}></T>
+{#each panels as { light } (light.id)}
+	<T is={light} />
+{/each}
 
-<T is={volumetricMesh}></T>
+<T is={volumetricMesh} />

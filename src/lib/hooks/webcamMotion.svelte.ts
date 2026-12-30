@@ -16,10 +16,12 @@ import {
 	materialColor,
 	max,
 	mix,
+	smoothstep,
 	step,
 	texture,
 	uniform,
 	uv,
+	vec2,
 	vec4,
 } from 'three/tsl'
 import type Node from 'three/src/nodes/core/Node.js'
@@ -32,6 +34,19 @@ interface MotionShaderOptions {
 	threshold?: number
 	/** 0..1, how much of the previous frame's motion lingers each frame. */
 	persistence?: number
+	/**
+	 * Roughly how many seconds a block takes to ease to a new colour. Changes
+	 * are instant at 0.
+	 */
+	smoothing?: number
+	/** 0..1, how strongly the webcam shows over the material's own colour. */
+	strength?: number
+	/**
+	 * How much of the surface the video covers, as a fraction of its width and
+	 * height. The video is centred and fades out towards its edges. Covers the
+	 * whole surface, without fading, when left out.
+	 */
+	coverage?: [width: number, height: number]
 }
 
 /**
@@ -42,12 +57,15 @@ interface MotionShaderOptions {
  * by that history, so still areas show the material and moving areas show the
  * webcam, fading out over a few frames.
  */
-export const createShader = (
+export const createWebcamMotionMaterial = (
 	videoTexture: VideoTexture,
 	{
 		pixelSize = 20,
 		threshold = 0.1,
 		persistence = 0.9,
+		smoothing = 0,
+		strength = 1,
+		coverage,
 	}: MotionShaderOptions = {}
 ) => {
 	const { renderer } = useThrelte()
@@ -69,6 +87,9 @@ export const createShader = (
 	const uPixelSize = uniform(pixelSize)
 	const uThreshold = uniform(threshold)
 	const uPersistence = uniform(persistence)
+	/** How far blocks move towards their new colour this frame. */
+	const uBlend = uniform(1)
+	const uStrength = uniform(strength)
 
 	const uVideo = texture(videoTexture)
 	const uPrevFrame = texture(readTarget.texture)
@@ -95,12 +116,20 @@ export const createShader = (
 		// prev alpha holds the motion history; let it fade out
 		const history = max(motion, prev.a.mul(uPersistence))
 
-		return vec4(curr.rgb, history)
+		// Appear faster than fading out, so brief movements still register
+		const rising = step(prev.a, history)
+		const historyBlend = mix(uBlend, uBlend.mul(3).min(1), rising)
+
+		return vec4(
+			mix(prev.rgb, curr.rgb, uBlend),
+			mix(prev.a, history, historyBlend)
+		)
 	})()
 
 	const quad = new QuadMesh(motionMaterial)
 
-	useTask(() => {
+	useTask((delta) => {
+		uBlend.value = smoothing > 0 ? 1 - Math.exp(-delta / smoothing) : 1
 		uPrevFrame.value = readTarget.texture
 
 		const currentTarget = renderer.getRenderTarget()
@@ -115,8 +144,19 @@ export const createShader = (
 	// Visible material: webcam where there's motion, material colour elsewhere.
 	const material = new MeshStandardNodeMaterial()
 	material.colorNode = Fn(() => {
-		const frame = uLatestFrame.sample(uv())
-		return mix(materialColor, frame.rgb, frame.a)
+		const fromCenter = coverage
+			? uv()
+					.sub(0.5)
+					.div(vec2(...coverage))
+			: uv().sub(0.5)
+		const frame = uLatestFrame.sample(fromCenter.add(0.5))
+		const amount = frame.a.mul(uStrength)
+
+		if (!coverage) return mix(materialColor, frame.rgb, amount)
+
+		const edge = max(fromCenter.x.abs(), fromCenter.y.abs())
+		const fade = smoothstep(0.3, 0.5, edge).oneMinus()
+		return mix(materialColor, frame.rgb, amount.mul(fade))
 	})()
 
 	$effect(() => {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { provideWebcamTexture } from '#lib/hooks/useWebcamTexture.svelte.js'
 	import { T, useTask } from '@threlte/core/webgpu'
-	import { createShader } from './shader.svelte.js'
+	import { createWebcamMotionMaterial } from '#lib/hooks/webcamMotion.svelte.js'
 	import { Mesh, DoubleSide } from 'three/webgpu'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 	import { OrbitControls, Edges } from '@threlte/extras/webgpu'
@@ -12,7 +12,15 @@
 	const webcam = provideWebcamTexture()
 	const analyser = useAnalyser()
 
-	const mat = createShader(webcam.texture)
+	const mat = createWebcamMotionMaterial(webcam.texture)
+
+	const floorSize = 100
+	const floorMaterial = createWebcamMotionMaterial(webcam.texture, {
+		pixelSize: 40,
+		smoothing: 0.25,
+		strength: 0.1,
+		coverage: [24 / floorSize, 18 / floorSize],
+	})
 
 	const record = new Mesh()
 	const needleShoulder = new Mesh()
@@ -31,7 +39,7 @@
 
 <T.PerspectiveCamera
 	makeDefault
-	position={[3, 8, 6]}
+	position={[2.4, 6.4, 4.8]}
 	oncreate={(ref) => {
 		ref.lookAt(0, 0, 0)
 	}}
@@ -129,8 +137,9 @@
 	rotation.x={-Math.PI / 2}
 	receiveShadow
 >
-	<T.PlaneGeometry args={[100, 100]} />
-	<T.MeshStandardMaterial
+	<T.PlaneGeometry args={[floorSize, floorSize]} />
+	<T
+		is={floorMaterial}
 		roughness={0.5}
 		color={theme.floor}
 	/>

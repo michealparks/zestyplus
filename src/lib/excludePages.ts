@@ -1,1 +1,1 @@
-export default ['tubeman', 'ribbons', 'rubix']
+export default ['tubeman', 'rubix']

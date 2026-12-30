@@ -42,7 +42,14 @@
 
 	let numLines = 60
 	/** Opacity of a line with no audio on its band. */
-	const minOpacity = 0.35
+	const minOpacity = 0.6
+	/** Half-width of the gap between the two walls of lines at silence. */
+	const corridor = 1.5
+	/** How quickly a line follows its band upward (per frame). */
+	const attack = 0.12
+	/** How quickly a line eases back after its band drops (per frame). */
+	const release = 0.06
+	const smoothed = new Float32Array(numLines)
 	let lineLength = 350
 	let grid = $state<Mesh>()
 
@@ -88,18 +95,32 @@
 
 	useTask(() => {
 		const { z } = camera.current.position
+		const t = performance.now() / 1000
 
 		for (let i = 10, l = lines.length; i < l; i += 1) {
 			const line = lines[i]
 			const dir = i % 2 === 0 ? 1 : -1
 
-			const x = analyser.log01[i * 2] * 20 * dir
+			// Eased attack and slower release, so hits swell out and drift back.
+			const raw = analyser.log01[i * 2]
+			smoothed[i] = MathUtils.lerp(
+				smoothed[i],
+				raw,
+				raw > smoothed[i] ? attack : release
+			)
+			const a = smoothed[i]
+
+			// Slow idle wander so the walls never sit perfectly straight.
+			const idle = Math.sin(t * 0.3 + i * 0.1) * 0.8 * (1 - a)
+
+			// Resting offset keeps the two sides apart, forming a corridor.
+			const x = dir * (corridor + a * 20) + idle
 
 			shiftAndAddVector(line.positions, x, i / 5, z - 10)
 			line.geometry.setPositions(line.positions)
 			// Never fully fade out, and lift typical music levels (which sit well
 			// under 0.3) with a square-root curve so the lines stay readable.
-			const level = Math.min(1, Math.abs(x / 20))
+			const level = Math.min(1, a)
 			const targetOpacity = minOpacity + (1 - minOpacity) * Math.sqrt(level)
 			line.material.opacity = MathUtils.lerp(
 				line.material.opacity,
@@ -147,7 +168,7 @@
 	<T is={line}>
 		<T
 			is={material}
-			linewidth={1.5}
+			linewidth={2}
 			color={hueShift(color, index / 2000)}
 			transition={fade}
 		/>

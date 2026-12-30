@@ -10,11 +10,11 @@ interface Context {
 	current: YearEvent[]
 }
 
-const WIKI_2025_URL =
-	'https://en.wikipedia.org/w/api.php?action=parse&page=2025&prop=text&format=json&formatversion=2&origin=*'
+const wikiUrl = (year: number) =>
+	`https://en.wikipedia.org/w/api.php?action=parse&page=${year}&prop=text&format=json&formatversion=2&origin=*`
 
-export async function fetch2025Events(): Promise<YearEvent[]> {
-	const res = await fetch(WIKI_2025_URL)
+export async function fetchYearEvents(year: number): Promise<YearEvent[]> {
+	const res = await fetch(wikiUrl(year))
 	if (!res.ok) {
 		throw new Error(`Wikipedia fetch failed: ${res.status}`)
 	}
@@ -32,11 +32,21 @@ export async function fetch2025Events(): Promise<YearEvent[]> {
 
 	if (!html) return []
 
-	return extract2025EventsFromHtml(html)
+	return extractEventsFromHtml(html)
 }
 
-export async function fetchRandom2025Event(): Promise<YearEvent | null> {
-	const events = await fetch2025Events()
+/**
+ * Events for the current year, or for last year if this year's page
+ * has none yet (e.g. in the first days of January).
+ */
+export async function fetchRecentEvents(): Promise<YearEvent[]> {
+	const year = new Date().getFullYear()
+	const events = await fetchYearEvents(year).catch(() => [])
+	return events.length ? events : fetchYearEvents(year - 1)
+}
+
+export async function fetchRandomEvent(): Promise<YearEvent | null> {
+	const events = await fetchRecentEvents()
 	if (!events.length) return null
 	const idx = Math.floor(Math.random() * events.length)
 	return events[idx]
@@ -44,7 +54,7 @@ export async function fetchRandom2025Event(): Promise<YearEvent | null> {
 
 // ---------------------- CORE PARSING ----------------------
 
-export function extract2025EventsFromHtml(html: string): YearEvent[] {
+export function extractEventsFromHtml(html: string): YearEvent[] {
 	const parser = new DOMParser()
 	const doc = parser.parseFromString(html, 'text/html')
 
@@ -69,40 +79,24 @@ export function extract2025EventsFromHtml(html: string): YearEvent[] {
 				inEventsSection = false
 			}
 		} else if (inEventsSection && node.tagName === 'LI') {
-			const text = cleanText(node)
+			// A bullet with a nested list is a date heading for its children,
+			// e.g. "January 1" followed by several events. Only read its own
+			// text: the children are visited on their own later.
+			const text = hasNestedList(node)
+				? cleanText(node, true)
+				: cleanText(node)
+
 			if (text) {
-				// First try: clean split "date – description"
-				const split = splitDateAndDescription(text)
+				const leading = extractLeadingDate(text)
 
-				if (isLikelyDateOnly(split.date) && split.description) {
-					// "October 9 – Something…"
-					currentDate = split.date
-					events.push({
-						date: currentDate,
-						description: split.description,
-					})
-				} else if (isLikelyDateOnly(text)) {
-					// Just a date bullet like "October 7"
-					currentDate = text
-				} else {
-					// Description-only bullet... but it might *start* with a date
-					const leading = extractLeadingDate(text)
-
-					if (leading) {
-						currentDate = leading.date
-						if (leading.rest) {
-							events.push({
-								date: currentDate,
-								description: leading.rest,
-							})
-						}
-					} else {
-						// Truly date-less description, inherit last date
-						events.push({
-							date: currentDate,
-							description: text,
-						})
+				if (leading) {
+					currentDate = leading.date
+					if (leading.rest) {
+						events.push({ date: currentDate, description: leading.rest })
 					}
+				} else {
+					// Date-less description, inherit last date
+					events.push({ date: currentDate, description: text })
 				}
 			}
 		}
@@ -122,90 +116,55 @@ function normalizeHeadingText(text: string): string {
 		.toLowerCase()
 }
 
-function cleanText(node: Element): string {
+function hasNestedList(node: Element): boolean {
+	return [...node.children].some(
+		(child) => child.tagName === 'UL' || child.tagName === 'OL'
+	)
+}
+
+function cleanText(node: Element, withoutNestedLists = false): string {
 	const clone = node.cloneNode(true) as Element
 
-	// Strip footnote refs like [1]
-	clone.querySelectorAll('sup.reference').forEach((sup) => sup.remove())
+	// Strip footnote refs like [1], and inline TemplateStyles / scripts
+	// whose contents would otherwise end up in textContent
+	clone
+		.querySelectorAll('sup.reference, style, script')
+		.forEach((el) => el.remove())
+
+	if (withoutNestedLists) {
+		clone.querySelectorAll('ul, ol').forEach((el) => el.remove())
+	}
 
 	return (clone.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
-/**
- * Split “Date — Description” in a reasonably flexible way.
- * Handles:
- *   "October 9 – Something…"
- *   "October 9 - Something…"
- *   "October 9: Something…"
- */
-function splitDateAndDescription(text: string): {
-	date: string
-	description: string
-} {
-	const m = text.match(/^(.+?)\s+[–—\-:]\s+(.*)$/)
-	if (!m) {
-		return { date: '', description: '' }
-	}
-	return {
-		date: m[1].trim(),
-		description: m[2].trim(),
-	}
-}
+const MONTH =
+	'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 
-const MONTHS = [
-	'january',
-	'february',
-	'march',
-	'april',
-	'may',
-	'june',
-	'july',
-	'august',
-	'september',
-	'october',
-	'november',
-	'december',
-]
+// "October 9" or "9 October"
+const DAY = `(?:${MONTH} \\d{1,2}|\\d{1,2} ${MONTH})\\b`
 
-function isLikelyDateOnly(text: string): boolean {
-	const lower = text.toLowerCase()
-	const hasMonth = MONTHS.some((m) => lower.includes(m))
-	if (!hasMonth) return false
+// A single day, or a range: "October 9–11", "January 31 – February 1"
+const DATE = `${DAY}(?:\\s*[–—-]\\s*${DAY}|[–-]\\d{1,2}\\b)?`
 
-	// Dates tend to be short; filter out long sentences
-	return text.length <= 25
-}
+const LEADING_DATE = new RegExp(`^(${DATE})(?:\\s*[–—:-]\\s*|\\s+|$)(.*)$`)
 
 /**
  * If a string *starts* with a date, pull it out:
- *   "October 9 Something..."      => { date: "October 9", rest: "Something..." }
- *   "October 9 – Something..."    => { date: "October 9", rest: "Something..." }
- *   "9 October - Something..."    => { date: "9 October", rest: "Something..." }
+ *   "October 9"                           => { date: "October 9", rest: "" }
+ *   "October 9 – Something..."            => { date: "October 9", rest: "Something..." }
+ *   "9 October: Something..."             => { date: "9 October", rest: "Something..." }
+ *   "January 31 – February 1 – Something" => { date: "January 31 – February 1", rest: "Something" }
  */
 function extractLeadingDate(
 	text: string
 ): { date: string; rest: string } | null {
-	// Try "Month D ..." first
-	const m =
-		text.match(
-			/^(\w+\s+\d{1,2})(?:\s*[–—\-:]\s*|\s+)(.*)$/ // "October 9 – foo" or "October 9 foo"
-		) ||
-		text.match(
-			/^(\d{1,2}\s+\w+)(?:\s*[–—\-:]\s*|\s+)(.*)$/ // "9 October – foo" or "9 October foo"
-		)
-
+	const m = text.match(LEADING_DATE)
 	if (!m) return null
 
-	const maybeDate = m[1].trim()
-	const rest = m[2].trim()
-
-	const lower = maybeDate.toLowerCase()
-	const hasMonth = MONTHS.some((month) => lower.includes(month))
-	if (!hasMonth) return null
-
 	return {
-		date: maybeDate,
-		rest,
+		date: m[1].trim(),
+		rest: m[2].trim(),
 	}
 }
 
@@ -215,9 +174,13 @@ export const provideWikipedia = () => {
 	let current = $state<YearEvent[]>([])
 
 	$effect(() => {
-		fetch2025Events().then((value) => {
-			current = value
-		})
+		fetchRecentEvents()
+			.then((value) => {
+				current = value
+			})
+			.catch((error) => {
+				console.warn('Could not load Wikipedia events', error)
+			})
 	})
 
 	const context: Context = {
