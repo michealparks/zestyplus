@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/h40932v8.js";
