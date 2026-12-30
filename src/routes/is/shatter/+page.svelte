@@ -5,6 +5,7 @@
 		CapsuleGeometry,
 		Float32BufferAttribute,
 		MeshPhysicalNodeMaterial,
+		NeutralToneMapping,
 		RenderPipeline,
 		SphereGeometry,
 		DirectionalLight,
@@ -29,7 +30,17 @@
 	import { useAnalyser, LOG_BIN_COUNT } from '#lib/analyser.svelte.js'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 
-	const { scene, camera, renderer, autoRender, renderStage } = useThrelte()
+	const { scene, camera, renderer, autoRender, renderStage, toneMapping } =
+		useThrelte()
+
+	// The default AgX tone mapping pulls saturated colors toward gray, which
+	// left the shards looking flat outside their highlights. Neutral keeps
+	// them vivid.
+	$effect(() => {
+		const previous = toneMapping.current
+		toneMapping.set(NeutralToneMapping)
+		return () => toneMapping.set(previous)
+	})
 	const { world, rapier } = useRapier()
 	const analyser = useAnalyser()
 
@@ -878,10 +889,12 @@
 			for (const shard of g.shards) {
 				const v = spectrum[shard.bin] ?? 0
 				// Polished outside: rich color, a little glow on loud bins.
-				shard.material.color.setHSL(shard.hue, 0.75, 0.3 + 0.2 * v)
+				// A floor of self-glow keeps the hue showing on faces turned away
+				// from the light, instead of sinking to black.
+				shard.material.color.setHSL(shard.hue, 0.9, 0.38 + 0.2 * v)
 				shard.material.emissive
 					.setHSL(shard.hue, 1, 0.5)
-					.multiplyScalar(v * v * 0.8)
+					.multiplyScalar(0.12 + v * v * 0.8)
 				// Broken faces: pale, and they light up with their band.
 				shard.inner.color.setHSL(shard.hue, 0.55, 0.62)
 				shard.inner.emissive
@@ -911,7 +924,7 @@
 	shadow.mapSize.height={4096}
 />
 <T is={rimLight} />
-<T.AmbientLight intensity={0.1} />
+<T.HemisphereLight args={['#dfe8ff', '#2a2238', 1.2]} />
 
 {#each cube ? [cube] : [] as c (c.id)}
 	<T.Group

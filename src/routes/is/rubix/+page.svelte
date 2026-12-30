@@ -16,14 +16,15 @@
 		RectAreaLight,
 		VolumeNodeMaterial,
 		BoxGeometry,
-		PlaneGeometry,
-		BackSide,
-		MeshBasicMaterial,
-		MeshStandardMaterial,
 		Layers,
 		RenderPipeline,
 		Quaternion,
 		Vector3,
+		Euler,
+		Sprite,
+		SpriteNodeMaterial,
+		InstancedBufferAttribute,
+		AdditiveBlending,
 	} from 'three/webgpu'
 	import {
 		vec3,
@@ -35,6 +36,12 @@
 		screenCoordinate,
 		pass,
 		instanceColor,
+		instancedBufferAttribute,
+		uv,
+		vec2,
+		vec4,
+		cameraPosition,
+		smoothstep,
 	} from 'three/tsl'
 
 	import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js'
@@ -115,26 +122,26 @@
 	const noiseTexture3D = createTexture3D()
 
 	const smokeAmount = uniform(3.5)
+	/** How far the cube has fallen; the fog scrolls up by this much. */
+	const fallOffset = uniform(0)
 
 	const volumetricMaterial = new VolumeNodeMaterial()
-	volumetricMaterial.steps = 12
+	volumetricMaterial.steps = 16
 	volumetricMaterial.offsetNode = bayer16(screenCoordinate) // Add dithering to reduce banding
 	volumetricMaterial.scatteringNode = Fn(
 		({ positionRay }: { positionRay: Node<'vec3'> }) => {
-			// Return the amount of fog based on the noise texture
+			// Fog density from three octaves of noise. It rises with the fall,
+			// and drifts sideways a little so it churns as it goes.
+			const fallen = positionRay
+				.sub(vec3(0, fallOffset, 0))
+				.add(vec3(time.mul(0.15), 0, time.mul(0.05)))
 
-			const timeScaled = vec3(time, 0, time.mul(0.3))
+			const sampleGrain = (scale: number) =>
+				texture3D(noiseTexture3D, fallen.mul(scale).mod(1), 0).r.add(0.5)
 
-			const sampleGrain = (scale: number, timeScale = 1) =>
-				texture3D(
-					noiseTexture3D,
-					positionRay.add(timeScaled.mul(timeScale)).mul(scale).mod(1),
-					0
-				).r.add(0.5)
-
-			let density = sampleGrain(0.1)
-			density = density.mul(sampleGrain(0.05, 1))
-			density = density.mul(sampleGrain(0.02, 2))
+			let density = sampleGrain(0.25)
+			density = density.mul(sampleGrain(0.125))
+			density = density.mul(sampleGrain(0.0625))
 
 			return smokeAmount.mix(1, density)
 		}
@@ -149,33 +156,21 @@
 	volumetricMesh.layers.disableAll()
 	volumetricMesh.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
 
-	// ---- Light panels ----
+	// ---- Lights ----
 
-	/** One panel per light; each takes a face color and a frequency band. */
-	const panels = [
-		new Vector3(0, -10, 0),
-		new Vector3(-10, 0, 0),
-		new Vector3(0, 0, -10),
-	].map((position) => {
-		const light = new RectAreaLight(0xffffff, 5, 4, 10)
+	/**
+	 * Unseen area lights around the cube. They light the fog and reflect in
+	 * the cubies, and rise past with the fog, so the fall reads as motion;
+	 * each takes a face color and a frequency band.
+	 */
+	const lightRadius = 9
+	/** Lights rise through this much height, then wrap back to the bottom. */
+	const lightSpan = 28
+
+	const areaLights = [0, 1, 2].map(() => {
+		const light = new RectAreaLight(0xffffff, 5, 10, 6)
 		light.layers.enable(LAYER_VOLUMETRIC_LIGHTING)
-		light.position.copy(position)
-		light.lookAt(0, 0, 0)
-
-		const geometry = new PlaneGeometry(4, 10)
-		const frontMaterial = new MeshBasicMaterial({ side: BackSide })
-		const backMaterial = new MeshStandardMaterial({ color: 0x111111 })
-
-		const backSide = new Mesh(geometry, backMaterial)
-		backSide.position.set(0, 0, 0.08)
-
-		const frontSide = new Mesh(geometry, frontMaterial)
-		frontSide.position.set(0, 0, 0.01)
-
-		light.add(backSide)
-		light.add(frontSide)
-
-		return { light, frontMaterial }
+		return light
 	})
 
 	// ---- The cube ----
@@ -222,7 +217,7 @@
 				stickerFace.push(face)
 				stickerLocal.push(
 					new Matrix4().compose(
-						normal.clone().multiplyScalar(0.48),
+						normal.clone().multiplyScalar(0.5),
 						quaternion,
 						unitScale
 					)
@@ -233,8 +228,34 @@
 	const stickerCount = stickerOwner.length
 	const stickerFlash = new Float32Array(stickerCount)
 
+	/**
+	 * Each sticker listens to its own slice of the spectrum, log-spaced from
+	 * lowHz to highHz. Solved, the faces run low to high, each face a band
+	 * laid out row by row; turns scatter them.
+	 */
+	const lowHz = 40
+	const highHz = 12_000
+	const stickerHz = new Float32Array(stickerCount)
+	const stickerLevel = new Float32Array(stickerCount)
+	{
+		const slot = (i: number) => {
+			const p = new Vector3().setFromMatrixPosition(cubieBase[stickerOwner[i]])
+			const axis = Math.floor(stickerFace[i] / 2)
+			const [u, v] = [0, 1, 2].filter((a) => a !== axis)
+			return (
+				stickerFace[i] * 9 + (p.getComponent(v) + 1) * 3 + p.getComponent(u) + 1
+			)
+		}
+		const order = Array.from({ length: stickerCount }, (_, i) => i).sort(
+			(a, b) => slot(a) - slot(b)
+		)
+		for (const [rank, i] of order.entries()) {
+			stickerHz[i] = lowHz * (highHz / lowHz) ** (rank / (stickerCount - 1))
+		}
+	}
+
 	const cubies = new InstancedMesh(
-		new RoundedBoxGeometry(0.94, 0.94, 0.94, 4, 0.08),
+		new RoundedBoxGeometry(0.98, 0.98, 0.98, 4, 0.06),
 		new MeshPhysicalNodeMaterial({
 			color: 0x0a0a0c,
 			roughness: 0.35,
@@ -265,6 +286,132 @@
 		stickers.setColorAt(i, faceColors[stickerFace[i]])
 	}
 
+	// ---- Falling ----
+
+	// The cube never moves: the fog, lights and dust rise past it instead, so
+	// the fall can go on forever.
+
+	// Dust: soft, grayish-white specks. They rise entirely in
+	// the shader, wrapping through a box around the cube.
+	const moteCount = 250
+	const moteBox = new Vector3(26, 28, 26)
+	const moteHalfHeight = moteBox.y / 2
+
+	const moteBase = new Float32Array(moteCount * 3)
+	const moteSize = new Float32Array(moteCount)
+	const moteShade = new Float32Array(moteCount)
+	/** Per-speck wander phases, one per axis. */
+	const motePhase = new Float32Array(moteCount * 3)
+	/** Per-speck wander speed. */
+	const moteFlutter = new Float32Array(moteCount)
+	/**
+	 * Per-speck rise rate, in twentieths from 0.8 to 1.2. Over moteRiseWrap
+	 * every speck rises a whole number of box heights, so the wrap is seamless.
+	 */
+	const moteRate = new Float32Array(moteCount)
+	const moteRiseWrap = moteBox.y * 20
+	for (let i = 0; i < moteCount; i += 1) {
+		let x: number
+		let z: number
+		// Keep them out of the cube itself.
+		do {
+			x = (Math.random() - 0.5) * moteBox.x
+			z = (Math.random() - 0.5) * moteBox.z
+		} while (Math.hypot(x, z) < 2.5)
+		moteBase[i * 3] = x
+		moteBase[i * 3 + 1] = (Math.random() - 0.5) * moteBox.y
+		moteBase[i * 3 + 2] = z
+		moteSize[i] = 0.05 + Math.random() * 0.1
+		moteShade[i] = 0.55 + Math.random() * 0.45
+		for (let axis = 0; axis < 3; axis += 1) {
+			motePhase[i * 3 + axis] = Math.random() * Math.PI * 2
+		}
+		moteFlutter[i] = 0.6 + Math.random() * 0.8
+		moteRate[i] = (16 + Math.floor(Math.random() * 9)) / 20
+	}
+
+	/** How far the dust has risen, wrapped to moteRiseWrap. */
+	const moteRise = uniform(0)
+
+	const moteBaseNode = instancedBufferAttribute<'vec3'>(
+		new InstancedBufferAttribute(moteBase, 3),
+		'vec3'
+	)
+	const motePhaseNode = instancedBufferAttribute<'vec3'>(
+		new InstancedBufferAttribute(motePhase, 3),
+		'vec3'
+	)
+	const moteFlutterNode = instancedBufferAttribute<'float'>(
+		new InstancedBufferAttribute(moteFlutter, 1),
+		'float'
+	)
+	const moteRateNode = instancedBufferAttribute<'float'>(
+		new InstancedBufferAttribute(moteRate, 1),
+		'float'
+	)
+
+	// Each speck wanders on its own: three sines per axis at frequencies that
+	// never line up, so the drift looks random rather than a sway.
+	const moteTime = time.mul(moteFlutterNode)
+	const wander = (phase: Node<'float'>, f1: number, f2: number, f3: number) =>
+		moteTime
+			.mul(f1)
+			.add(phase)
+			.sin()
+			.add(moteTime.mul(f2).add(phase.mul(1.7)).sin().mul(0.6))
+			.add(moteTime.mul(f3).add(phase.mul(2.3)).sin().mul(0.3))
+
+	const moteCenter = vec3(
+		moteBaseNode.x.add(wander(motePhaseNode.x, 0.31, 0.73, 1.93).mul(0.35)),
+		moteBaseNode.y
+			.add(moteRise.mul(moteRateNode))
+			.add(wander(motePhaseNode.y, 0.27, 0.61, 1.71).mul(0.25))
+			.add(moteHalfHeight)
+			.mod(moteBox.y)
+			.sub(moteHalfHeight),
+		moteBaseNode.z.add(wander(motePhaseNode.z, 0.23, 0.89, 2.11).mul(0.35))
+	)
+
+	const moteMaterial = new SpriteNodeMaterial({
+		transparent: true,
+		depthWrite: false,
+		blending: AdditiveBlending,
+	})
+	moteMaterial.positionNode = moteCenter
+	moteMaterial.scaleNode = instancedBufferAttribute<'float'>(
+		new InstancedBufferAttribute(moteSize, 1),
+		'float'
+	)
+	// Grayish white, each a slightly different shade, a touch cool.
+	const moteShadeNode = instancedBufferAttribute<'float'>(
+		new InstancedBufferAttribute(moteShade, 1),
+		'float'
+	)
+	moteMaterial.colorNode = vec4(vec3(0.92, 0.95, 1).mul(moteShadeNode), 1)
+
+	// A soft round falloff, faded near the camera and at the top and bottom
+	// of the box, so neither a passing speck nor the wrap is ever seen.
+	const softDot = smoothstep(0, 0.5, uv().distance(vec2(0.5)))
+		.oneMinus()
+		.pow(2)
+	const nearFade = smoothstep(1.5, 5, cameraPosition.distance(moteCenter))
+	const edgeFade = smoothstep(
+		moteHalfHeight - 4,
+		moteHalfHeight,
+		moteCenter.y.abs()
+	).oneMinus()
+	moteMaterial.opacityNode = softDot.mul(nearFade).mul(edgeFade).mul(0.6)
+
+	const motes = new Sprite(moteMaterial)
+	motes.count = moteCount
+	motes.frustumCulled = false
+
+	/** The whole cube's slow tumble as it falls. */
+	const tumble = new Euler()
+	const cubeRoot = new Matrix4()
+	/** How far the lights have risen, wrapped to lightSpan. */
+	let lightTravel = 0
+
 	// ---- Turns ----
 
 	const axes = [
@@ -284,7 +431,7 @@
 	}
 
 	let turn: Turn | undefined
-	/** Hits that arrived mid-turn, played right after. */
+	/** A kick that arrived mid-turn, played right after. */
 	let queuedTurns = 0
 	let sinceTurn = 0
 	let lastAxis = -1
@@ -310,7 +457,7 @@
 				Math.round(cubieBase[i].elements[12 + axis]) === layer ? 1 : 0
 		}
 
-		const double = Math.random() < 0.15
+		const double = Math.random() < 0.1
 		const direction = Math.random() < 0.5 ? 1 : -1
 
 		turn = {
@@ -334,11 +481,13 @@
 		}
 	}
 
-	/** Snaps in fast, overshoots a touch, and settles. */
-	const easeOutBack = (t: number) => {
-		const c1 = 1.4
-		const c3 = c1 + 1
-		return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+	/** Eases in and out, with a small overshoot as it settles. */
+	const easeTurn = (t: number) => {
+		const c1 = 0.6
+		const c2 = c1 * 1.525
+		return t < 0.5
+			? ((2 * t) ** 2 * ((c2 + 1) * 2 * t - c2)) / 2
+			: ((2 * t - 2) ** 2 * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2
 	}
 
 	// ---- Post-processing ----
@@ -368,11 +517,12 @@
 
 		const volumetricPass = pass(scene, $camera, { depthBuffer: false })
 		volumetricPass.setLayers(volumetricLayer)
-		volumetricPass.setResolutionScale(0.25)
+		// Half resolution: the finer, rising fog shows pixels at a quarter.
+		volumetricPass.setResolutionScale(0.5)
 
-		const blurredVolumetricPass = gaussianBlur(volumetricPass, uniform(0.6))
+		const blurredVolumetricPass = gaussianBlur(volumetricPass, uniform(1))
 
-		// Only the bright stickers and panels clear the threshold.
+		// Only the bright stickers clear the threshold.
 		const bloomPass = bloom(sceneColor, 1, 0.4, 0.5)
 		bloomPass.strength = bloomStrength
 
@@ -393,25 +543,50 @@
 	const stickerMatrix = new Matrix4()
 	let orbit = Math.random() * Math.PI * 2
 
+	/** Eases `current` toward `target`; higher `rate` follows faster. */
+	const follow = (current: number, target: number, rate: number, dt: number) =>
+		current + (target - current) * (1 - Math.exp(-rate * dt))
+
+	// Smoothed audio, so nothing jumps frame to frame.
+	let spread = 1
+	let glow = 0
+	let orbitSpeed = 0.06
+	let fallSpeed = 3
+	const lightLevels = [0, 0, 0]
+
+	/** Shortest gap between turns, so busy drums don't machine-gun them. */
+	const minTurnGap = 0.9
+
 	useTask((dt) => {
 		const energy = analyser.energyCurve
 		const kick = analyser.kick
 
-		// Turns: one per kick or snare, and an idle turn now and then so the
-		// cube keeps solving itself in the quiet.
-		if (analyser.kickOnset || analyser.snareOnset) {
-			queuedTurns = Math.min(queuedTurns + 1, 2)
-		}
+		// Fall: a steady drift that picks up a little with the music.
+		fallSpeed = follow(fallSpeed, 3 + energy * 2, 0.5, dt)
+		// The fog's noise layers repeat every 4, 8 and 16 units, so wrapping
+		// at 16 is seamless and keeps the shader's floats small.
+		fallOffset.value = (fallOffset.value + fallSpeed * dt) % 16
+		lightTravel = (lightTravel + fallSpeed * dt) % lightSpan
+		moteRise.value = (moteRise.value + fallSpeed * dt) % moteRiseWrap
+
+		tumble.x += dt * 0.07
+		tumble.y += dt * 0.11
+		tumble.z += dt * 0.04
+		cubeRoot.makeRotationFromEuler(tumble)
+
+		// Turns: kicks ask for one, at most every minTurnGap, and an idle
+		// turn now and then keeps the cube solving itself in the quiet.
+		if (analyser.kickOnset) queuedTurns = 1
 
 		sinceTurn += dt
-		const turnDuration = analyser.active ? 0.32 - energy * 0.12 : 0.6
+		const turnDuration = 0.7 - energy * 0.2
 
-		if (!turn) {
+		if (!turn && sinceTurn > minTurnGap) {
 			if (queuedTurns > 0) {
-				queuedTurns -= 1
+				queuedTurns = 0
 				startTurn(turnDuration)
-			} else if (sinceTurn > (analyser.active ? 1.5 : 1.2)) {
-				startTurn(turnDuration)
+			} else if (sinceTurn > 2.5) {
+				startTurn(0.9)
 			}
 		}
 
@@ -420,10 +595,10 @@
 			turn.t = Math.min(1, turn.t + dt / turn.duration)
 			turnRotation.makeRotationAxis(
 				axes[turn.axis],
-				turn.angle * easeOutBack(turn.t)
+				turn.angle * easeTurn(turn.t)
 			)
 			// Outer layers pull out a little as they turn.
-			lift = turn.layer * Math.sin(Math.PI * turn.t) * 0.15
+			lift = turn.layer * Math.sin(Math.PI * turn.t) * 0.08
 
 			if (turn.t >= 1) {
 				finishTurn(turn)
@@ -432,8 +607,13 @@
 			}
 		}
 
-		// Bass pushes the cubies apart; kicks punch them out further.
-		const spread = 1.06 + analyser.sampleHz(70) * 0.35 + kick * 0.25
+		// The cube breathes with the bass.
+		spread = follow(
+			spread,
+			1 + analyser.sampleHz(70) * 0.18 + kick * 0.06,
+			6,
+			dt
+		)
 
 		for (let i = 0; i < cubieCount; i += 1) {
 			const world = cubieWorld[i].copy(cubieBase[i])
@@ -444,22 +624,22 @@
 			e[13] *= spread
 			e[14] *= spread
 			if (turn && turning[i]) e[12 + turn.axis] += lift
+			world.premultiply(cubeRoot)
 
 			cubies.setMatrixAt(i, world)
 		}
 		cubies.instanceMatrix.needsUpdate = true
 
-		// Stickers: drifting palette, and hats sparkle a couple at random.
-		hue = (hue + dt * 0.02) % 1
+		// Stickers: each lights with its own frequency, on a drifting palette,
+		// and the odd hat makes one shimmer.
+		hue = (hue + dt * 0.01) % 1
 		updatePalette()
 
-		if (analyser.hatOnset) {
-			for (let n = 0; n < 2; n += 1) {
-				stickerFlash[Math.floor(Math.random() * stickerCount)] = 1
-			}
+		if (analyser.hatOnset && Math.random() < 0.3) {
+			stickerFlash[Math.floor(Math.random() * stickerCount)] = 1
 		}
 
-		const flashDecay = Math.exp(-dt * 6)
+		const flashDecay = Math.exp(-dt * 2.5)
 		for (let i = 0; i < stickerCount; i += 1) {
 			stickerMatrix.multiplyMatrices(
 				cubieWorld[stickerOwner[i]],
@@ -467,37 +647,60 @@
 			)
 			stickers.setMatrixAt(i, stickerMatrix)
 
+			// Rise quickly, fade slowly. Ignore the quiet floor, then add
+			// contrast, so a sticker is either resting or clearly lit.
+			const raw = Math.max(0, (analyser.sampleHz(stickerHz[i]) - 0.15) / 0.85)
+			const target = raw ** 1.3
+			stickerLevel[i] = follow(
+				stickerLevel[i],
+				target,
+				target > stickerLevel[i] ? 14 : 4,
+				dt
+			)
+
 			stickerFlash[i] *= flashDecay
 			stickerColor
 				.copy(faceColors[stickerFace[i]])
-				.multiplyScalar(1 + stickerFlash[i] * 4)
+				.multiplyScalar(0.12 + stickerLevel[i] * 4 + stickerFlash[i] * 1.5)
 			stickers.setColorAt(i, stickerColor)
 		}
 		stickers.instanceMatrix.needsUpdate = true
 		if (stickers.instanceColor) stickers.instanceColor.needsUpdate = true
 
-		stickerGlow.value = 0.12 + energy * 0.3 + kick * 0.6
-		bloomStrength.value = 0.35 + kick * 0.5
+		glow = follow(glow, energy * 0.6 + kick * 0.4, 3, dt)
+		stickerGlow.value = 0.5 + glow * 0.3
+		bloomStrength.value = 0.35 + glow * 0.25
 
-		// Panels: bass, mids and highs, in three of the face colors.
+		// Lights: bass, mids and highs, in three of the face colors. They're
+		// spaced around the cube and up the span, and fade in at the bottom
+		// and out at the top so the wrap is never seen.
 		const { bands } = analyser
 		const levels = [bands.bass, bands.mid, bands.treble]
-		for (const [i, { light, frontMaterial }] of panels.entries()) {
-			light.color.copy(faceColors[i * 2])
-			light.intensity = 2 + levels[i] * 10
-			frontMaterial.color
-				.copy(light.color)
-				.multiplyScalar(0.3 + levels[i] * 0.7)
-		}
-		volumetricLightingIntensity.value = 0.7 + kick * 0.6
+		for (const [i, light] of areaLights.entries()) {
+			const height = (lightTravel + (i / 3) * lightSpan) % lightSpan
+			const y = height - lightSpan / 2
+			const angle = (i / 3) * Math.PI * 2
+			light.position.set(
+				Math.cos(angle) * lightRadius,
+				y,
+				Math.sin(angle) * lightRadius
+			)
+			light.lookAt(0, y, 0)
 
-		// Orbit, faster with the music, with a little push-in on kicks.
-		orbit += dt * (0.12 + energy * 0.35)
-		const radius = 8.5 - kick * 0.4
+			const fade = Math.sqrt(Math.sin((Math.PI * height) / lightSpan))
+			lightLevels[i] = follow(lightLevels[i], levels[i], 2, dt)
+			light.color.copy(faceColors[i * 2])
+			light.intensity = (6 + lightLevels[i] * 10) * fade
+		}
+		volumetricLightingIntensity.value = 0.7 + glow * 0.3
+
+		// A slow orbit that picks up a little with the music.
+		orbitSpeed = follow(orbitSpeed, 0.06 + energy * 0.1, 0.5, dt)
+		orbit += dt * orbitSpeed
 		camera.current.position.set(
-			Math.sin(orbit) * radius,
+			Math.sin(orbit) * 8.5,
 			1.5 + Math.sin(orbit * 0.37) * 2.5,
-			Math.cos(orbit) * radius
+			Math.cos(orbit) * 8.5
 		)
 		camera.current.lookAt(0, 0, 0)
 	})
@@ -528,8 +731,9 @@
 
 <T is={cubies} />
 <T is={stickers} />
+<T is={motes} />
 
-{#each panels as { light } (light.id)}
+{#each areaLights as light (light.id)}
 	<T is={light} />
 {/each}
 
