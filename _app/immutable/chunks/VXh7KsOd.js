@@ -1,1 +1,0 @@
-export{component as default}from"../nodes/2.CSq7-K1x.js";

@@ -1,1 +1,0 @@
-export{t as component}from"../chunks/BSD2w1b8.js";
