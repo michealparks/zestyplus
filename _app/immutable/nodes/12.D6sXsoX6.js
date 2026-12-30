@@ -1,1 +1,0 @@
-export{t as component}from"../chunks/CL40n3Rl.js";

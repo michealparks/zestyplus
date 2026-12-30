@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/Ba2gkm4k.js";

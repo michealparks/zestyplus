@@ -1,1 +1,0 @@
-export{t as component}from"../chunks/CMORi7I3.js";
