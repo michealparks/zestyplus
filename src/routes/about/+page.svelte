@@ -50,12 +50,12 @@
 				</a>
 			</div>
 			<div>
-				Hot dog model by <a
+				Food models by <a
 					class="code"
-					href="https://skfb.ly/oqMWM"
+					href="https://quaternius.com"
 					target="_blank"
 				>
-					TadenStar
+					Quaternius
 				</a>
 			</div>
 			<div>

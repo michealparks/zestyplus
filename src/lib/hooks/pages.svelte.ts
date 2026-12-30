@@ -4,6 +4,7 @@ import type { RouteId } from '$app/types'
 import { shuffle } from '../array'
 import { modules } from '../../modules'
 import omit from '../excludePages'
+import { useCountdown } from './useCountdown.svelte'
 
 export const pages = [
 	...new Set(
@@ -38,13 +39,46 @@ export const transitionPage = (direction: 1 | -1) => {
 	if (route) goto(resolve(route))
 }
 
+/** Moves to the TVs, from whichever scene is on, for the last minute of the year. */
+export const useMidnightFinale = () => {
+	const countdown = useCountdown()
+
+	$effect(() => {
+		if (countdown.displayState === 'counting') {
+			// Get everything the TVs need ahead of time, so they start promptly
+			preloadCode('/is/tv')
+			fetch('/glb/old_television.glb').catch(() => {
+				// the scene will load it itself
+			})
+		}
+
+		// Only on entering the last minute, so anyone can still wander off
+		if (
+			countdown.displayState === 'finale' &&
+			window.location.pathname !== '/is/tv'
+		) {
+			goto(resolve('/is/tv'))
+		}
+	})
+}
+
 export const useSchedulePageCycle = () => {
-	const schedule = () => {
+	const countdown = useCountdown()
+
+	const schedule = (): number => {
 		const fiveMinutes = 1000 * 60 * 5
 		const thirtySeconds = 1000 * 30
 		// five minutes, give or take thirty seconds
 		const duration = fiveMinutes + (Math.random() - 0.5) * 2 * thirtySeconds
-		return setTimeout(transitionPage, duration, -1)
+		return window.setTimeout(() => {
+			const { displayState } = countdown
+			if (displayState === 'finale' || displayState === 'celebrating') {
+				// Don't leave in the middle of the party
+				timerID = schedule()
+				return
+			}
+			transitionPage(-1)
+		}, duration)
 	}
 
 	let timerID = -1

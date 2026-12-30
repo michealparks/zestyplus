@@ -2,7 +2,10 @@
 	import { Canvas } from '@threlte/core/webgpu'
 	import { World } from '@threlte/rapier'
 
-	import { useSchedulePageCycle } from '#lib/hooks/pages.svelte.js'
+	import {
+		useMidnightFinale,
+		useSchedulePageCycle,
+	} from '#lib/hooks/pages.svelte.js'
 	import { provideTrack } from '#lib/hooks/track.svelte.js'
 	import { provideAnalyser } from '#lib/analyser.svelte.js'
 
@@ -16,6 +19,7 @@
 	import PageSelector from '#lib/components/PageSelector.svelte'
 	import Wikipedia from '#lib/components/Wikipedia.svelte'
 	import AudioAnalyserDebug from '#lib/components/AudioAnalyserDebug.svelte'
+	import CountdownDebug from '#lib/components/CountdownDebug.svelte'
 	import { useSettings } from '#lib/hooks/useSettings.svelte.js'
 	import {
 		curtain,
@@ -30,6 +34,7 @@
 	provideTrack()
 	provideAnalyser()
 	useSchedulePageCycle()
+	useMidnightFinale()
 </script>
 
 <div class="absolute top-0 left-0 h-dvh w-dvw">
@@ -56,6 +61,7 @@
 
 {#if showDebug.current}
 	<AudioAnalyserDebug />
+	<CountdownDebug />
 {/if}
 
 <PageTransition />

@@ -1,37 +1,20 @@
 <script lang="ts">
 	import { useCountdown } from '#lib/hooks/useCountdown.svelte.js'
 	import { fade } from 'svelte/transition'
+	import { page } from '$app/state'
+	import { emojis } from '#lib/emojis.js'
 
 	const countdown = useCountdown()
 
-	const emojis = [
-		'👺',
-		'😱',
-		'🤩',
-		'🥳',
-		'😘',
-		'🤌',
-		'👏',
-		'🫶',
-		'💥',
-		'🍾',
-		'🎺',
-		'🎻',
-		'🎉',
-		'🎊',
-		'🪩',
-		'🙂‍↕️',
-		'🤝',
-		'🤙',
-		'🫂',
-		'🤸',
-		'💸',
-		'📈',
-		'🎈',
-		'🧘‍♀️',
-		'🏄‍♂️',
-		'🫵',
-	]
+	// The TVs show the last minute themselves, and have their own confetti
+	const onTvs = $derived(page.route.id === '/is/tv')
+	const showClock = $derived(
+		countdown.displayState === 'counting' ||
+			(countdown.displayState === 'finale' && !onTvs)
+	)
+	const showEmojis = $derived(
+		countdown.displayState === 'celebrating' && !onTvs
+	)
 
 	let currentEmojis: { emoji: string; x: number; y: number }[] = $state([])
 
@@ -48,25 +31,26 @@
 	}
 
 	$effect(() => {
-		if (countdown.displayState === 'celebrating') {
+		if (showEmojis) {
 			const celebrateInterval = setInterval(celebrate, 500)
 			return () => clearInterval(celebrateInterval)
 		}
 	})
 </script>
 
-{#if countdown.displayState === 'counting'}
+{#if showClock}
 	<div
 		class="pointer-events-none absolute z-1 grid h-full w-full place-content-center text-9xl text-white"
 	>
 		<div
 			class="flex gap-2"
 			in:fade={{ duration: 60 * 1000 }}
+			out:fade|global={{ duration: 500 }}
 		>
 			{countdown.displayTime}
 		</div>
 	</div>
-{:else if countdown.displayState === 'celebrating'}
+{:else if showEmojis}
 	<div
 		class="pointer-events-none absolute z-1 h-full w-full place-content-center text-8xl text-white"
 		out:fade={{ duration: 10 * 1000 }}

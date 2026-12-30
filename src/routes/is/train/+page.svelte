@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
-	import { useGltf, useSuspense, Float } from '@threlte/extras/webgpu'
+	import { useDraco, useGltf, useSuspense, Float } from '@threlte/extras/webgpu'
 	import {
 		Group,
 		Fog,
@@ -113,10 +113,11 @@
 	const directionalLightTarget = new Group()
 
 	const suspend = useSuspense()
-	const trainHeadGLTF = suspend(useGltf('/glb/HighSpeed_Front.glb'))
-	const trainCarGLTF = suspend(useGltf('/glb/HighSpeed_Wagon.glb'))
-	const trackGLTF = suspend(useGltf('/glb/RailwayTrack_Straight.glb'))
-	const tree1GLTF = suspend(useGltf('/glb/Tree_1.glb'))
+	const dracoLoader = useDraco('/draco/')
+	const trainHeadGLTF = suspend(useGltf('/glb/HighSpeed_Front.glb', { dracoLoader }))
+	const trainCarGLTF = suspend(useGltf('/glb/HighSpeed_Wagon.glb', { dracoLoader }))
+	const trackGLTF = suspend(useGltf('/glb/RailwayTrack_Straight.glb', { dracoLoader }))
+	const tree1GLTF = suspend(useGltf('/glb/Tree_1.glb', { dracoLoader }))
 
 	const trainHead = $derived($trainHeadGLTF?.scene)
 	const trainCar = $derived($trainCarGLTF?.scene)

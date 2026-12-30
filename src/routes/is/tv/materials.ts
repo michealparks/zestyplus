@@ -33,8 +33,8 @@ const screenAspect = 1.28
 
 /**
  * The model's own PBR material, with the picture tube turned into glossy
- * glass showing the channels. `states` holds a set's channel, static and power
- * per instance; write to it each frame.
+ * glass showing the channels. `states` holds a set's channel, static, power
+ * and variant per instance; write to it each frame.
  */
 export const createTvMaterial = (
 	source: MeshStandardMaterial,
@@ -68,6 +68,7 @@ export const createTvMaterial = (
 			channel: state.x,
 			noise: state.y,
 			power: state.z,
+			variant: state.w,
 		},
 		sources
 	)

@@ -32,6 +32,8 @@ export interface ScreenInputs {
 	seed: Node<'float'>
 	/** Which channel the set is tuned to. */
 	channel: Node<'float'>
+	/** Tells apart sets on the same channel; 0 is the channel's usual look. */
+	variant: Node<'float'>
 	/** 0..1, how much static covers the picture. */
 	noise: Node<'float'>
 	/** 0 (off) to 1 (on); the picture collapses to a dot on the way down. */
@@ -52,7 +54,15 @@ const hash = (p: Node<'vec2'>) => {
  * frame; see the TV page for how they map to the analyser.
  */
 export const createScreen = (
-	{ screenUV, wallUV, seed, channel, noise: snow, power }: ScreenInputs,
+	{
+		screenUV,
+		wallUV,
+		seed,
+		channel,
+		variant,
+		noise: snow,
+		power,
+	}: ScreenInputs,
 	sources: ChannelSources
 ) => {
 	const uniforms = {
@@ -156,6 +166,7 @@ export const createScreen = (
 			channel,
 			pictureUV,
 			uniforms.wall,
+			variant,
 			sources,
 			uniforms
 		)
