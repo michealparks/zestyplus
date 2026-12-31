@@ -218,9 +218,10 @@
 		[0.09, 0.14],
 	]
 	const SPEED_LINES = 140
-	const impactPaper = vec3(2.2)
+	// Tone mapping squashes bright values, so small changes here barely show.
+	const impactPaper = vec3(1.2)
 	const impactInk = vec3(0)
-	const impactRed = vec3(2.4, 0.08, 0.02)
+	const impactRed = vec3(1.4, 0.05, 0.01)
 
 	const hash = (x: Node<'float'>) => fract(sin(x.mul(12.9898)).mul(43758.5453))
 
@@ -336,6 +337,7 @@
 	}
 
 	const FLASH_DURATION = 0.18
+	const FLASH_OPACITY = 0.8
 	const flashGeometry = new SphereGeometry(1, 16, 12)
 	let flashes = $state.raw<Flash[]>([])
 
@@ -364,7 +366,7 @@
 			f.mesh.scale.setScalar(
 				Math.max(0.001, f.size * (0.3 + 0.7 * Math.sqrt(t)))
 			)
-			f.mesh.material.opacity = (1 - t) ** 2
+			f.mesh.material.opacity = FLASH_OPACITY * (1 - t) ** 2
 			if (t >= 1) {
 				f.mesh.material.dispose()
 				done = true

@@ -38,6 +38,8 @@
 	const baseFov = 70
 	/** Cubes lit per hat hit. */
 	const hatFlashes = 6
+	/** How bright those flashes start, 0..1. */
+	const flashStrength = 0.85
 	/** Onset strength that counts as a big moment. */
 	const bigOnset = 0.6
 	/** Shortest time between colour scheme changes. */
@@ -241,7 +243,7 @@
 			for (let n = 0; n < hatFlashes; n += 1) {
 				const i = Math.floor(Math.random() * count)
 				const ahead = camZ - ringZ[Math.floor(i / perRing)]
-				if (ahead > 3 && ahead < 25) flash[i] = 1
+				if (ahead > 3 && ahead < 25) flash[i] = flashStrength
 			}
 		}
 

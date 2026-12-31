@@ -4,7 +4,10 @@ import {
 	type TrackInfo,
 	fetchCurrentlyPlayingTrack,
 } from '#lib/api/spotify/track.js'
-import { fetchPlaylistDetails } from '#lib/api/spotify/playlist.js'
+import {
+	type PlaylistDetails,
+	fetchPlaylistDetails,
+} from '#lib/api/spotify/playlist.js'
 
 interface Context {
 	current: TrackInfo | undefined
@@ -20,6 +23,27 @@ const key = Symbol('current-track-context')
 const fetchPlaylistMetadata = true
 /** Re-check at least this often, to catch skips, seeks and pauses. */
 const resyncMs = 20_000
+/** The hour (0-23) the logged playlist schedule starts at. */
+const scheduleStartHour = 19
+
+/** Lists when each song would start, one per line. */
+const formatSchedule = ({ name, tracks }: PlaylistDetails) => {
+	let startTime = new Date().setHours(scheduleStartHour, 0, 0, 0)
+	const lines = [name]
+
+	for (const { track } of tracks.items) {
+		if (!track) continue
+
+		const time = new Date(startTime).toLocaleTimeString('en-US', {
+			hour: 'numeric',
+			minute: '2-digit',
+		})
+		lines.push(`${time.padStart(8)}  ${track.name}`)
+		startTime += track.duration_ms
+	}
+
+	return lines.join('\n')
+}
 
 export const provideTrack = () => {
 	let timerID = 0
@@ -67,21 +91,7 @@ export const provideTrack = () => {
 				fetchPlaylistDetails(playlistID).then((playlist) => {
 					if (!playlist) return
 
-					let elapsed = 0
-
-					const results = []
-					for (const { track } of playlist.tracks.items) {
-						const result = {
-							name: track.name,
-							startTime: elapsed / 1000 / 60,
-						}
-
-						elapsed += track.duration_ms
-
-						results.push(result)
-					}
-
-					console.log(results)
+					console.log(formatSchedule(playlist))
 				})
 			}
 		})
