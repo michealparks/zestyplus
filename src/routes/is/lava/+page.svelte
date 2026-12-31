@@ -15,7 +15,10 @@
 	import MarchingCubes from './MarchingCubes.svelte'
 	import { MarchingCube } from './MarchingCube'
 	import { MarchingPlane } from './MarchingPlane'
-	import { planeSurfaceLevel } from './GpuMarchingCubes'
+	import {
+		planeSurfaceLevel,
+		supportsGpuMarchingCubes,
+	} from './GpuMarchingCubes'
 	import { useAnalyser } from '#lib'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 
@@ -33,7 +36,8 @@
 		}
 	})
 
-	const resolution = 128
+	// The WebGL fallback builds the blobs on the CPU, so it gets a coarser grid.
+	const resolution = supportsGpuMarchingCubes(renderer) ? 128 : 48
 	const count = 28
 	// A resting ball rises this often, in seconds. Each rise takes about six
 	// seconds, so this sets how many are up at once (about 6 / launchEvery).

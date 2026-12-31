@@ -2,7 +2,7 @@
 	lang="ts"
 	module
 >
-	import { Vector3 } from 'three'
+	import { Vector3, type Mesh } from 'three'
 
 	const position = new Vector3()
 </script>
@@ -10,7 +10,11 @@
 <script lang="ts">
 	import { untrack } from 'svelte'
 	import { T, useTask, useThrelte, type Props } from '@threlte/core/webgpu'
-	import { GpuMarchingCubes } from './GpuMarchingCubes'
+	import { CpuMarchingCubes } from './CpuMarchingCubes'
+	import {
+		GpuMarchingCubes,
+		supportsGpuMarchingCubes,
+	} from './GpuMarchingCubes'
 	import { MarchingCube } from './MarchingCube'
 	import { MarchingPlane } from './MarchingPlane'
 
@@ -21,11 +25,11 @@
 		isolation?: number
 		/** How far each ball's pull reaches; see GpuMarchingCubes.softness. */
 		softness?: number
-	} & Omit<Props<GpuMarchingCubes>, 'softness'>
+	} & Omit<Props<Mesh>, 'softness'>
 
 	let {
 		resolution = 96,
-		maxTriangles = 250_000,
+		maxTriangles,
 		isolation = 80,
 		softness = 0,
 		children,
@@ -35,15 +39,17 @@
 
 	const { renderer } = useThrelte()
 
-	const marchingCubes = new GpuMarchingCubes(undefined, {
+	const Implementation = supportsGpuMarchingCubes(renderer)
+		? GpuMarchingCubes
+		: CpuMarchingCubes
+	const marchingCubes = new Implementation(undefined, {
 		resolution: untrack(() => resolution),
 		maxTriangles: untrack(() => maxTriangles),
 	})
 	marchingCubes.scale.setScalar(2)
 
 	$effect(() => {
-		marchingCubes.isolation.value = isolation
-		marchingCubes.softness.value = softness
+		marchingCubes.setShape(isolation, softness)
 	})
 
 	useTask(() => {

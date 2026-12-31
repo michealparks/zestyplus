@@ -67,6 +67,13 @@ export const planeSurfaceLevel = (
 	return -1
 }
 
+/**
+ * Whether GpuMarchingCubes can run: it needs real compute shaders, which the
+ * WebGL fallback only partly emulates. Use CpuMarchingCubes where it can't.
+ */
+export const supportsGpuMarchingCubes = (renderer: WebGPURenderer) =>
+	(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
+
 interface Options {
 	/** Grid points per side. Cost grows with resolution³. */
 	resolution?: number
@@ -444,6 +451,11 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 		)
 
 		this.frustumCulled = false
+	}
+
+	setShape(isolation: number, softness: number) {
+		this.isolation.value = isolation
+		this.softness.value = softness
 	}
 
 	/** Start a new frame of balls. */
