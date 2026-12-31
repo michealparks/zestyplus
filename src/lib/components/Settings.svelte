@@ -3,7 +3,19 @@
 	import { IsIdle } from 'runed'
 
 	import Spotify from './Spotify.svelte'
-	import { Keybindings, useKeybinding } from '#lib/hooks/keybindings.svelte.js'
+	import {
+		Keybindings,
+		triggerKeybinding,
+		useKeybinding,
+	} from '#lib/hooks/keybindings.svelte.js'
+
+	const hotkeys = [
+		{ key: '←', label: 'Previous page', binding: Keybindings.PreviousPage },
+		{ key: '→', label: 'Next page', binding: Keybindings.NextPage },
+		{ key: 'F', label: 'Fullscreen', binding: Keybindings.Fullscreen },
+		{ key: 'C', label: 'Costco mode', binding: Keybindings.CostcoMode },
+		{ key: 'W', label: 'Wikipedia', binding: Keybindings.Wikipedia },
+	]
 
 	let open = $state(false)
 
@@ -78,17 +90,18 @@
 
 				<div class="flex flex-col justify-between gap-1.5 text-xs">
 					<h4 class="text-primary-500 text-sm"><strong>Keybindings</strong></h4>
-					{#each [['←', 'Previous page'], ['→', 'Next page'], ['F', 'Fullscreen'], ['C', 'Costco mode']] as [key, label] (label)}
-						<div class="flex w-full items-center gap-2">
+					{#each hotkeys as { key, label, binding } (binding)}
+						<button
+							class="group flex w-full cursor-pointer items-center gap-2 text-left"
+							onclick={() => triggerKeybinding(binding)}
+						>
 							<kbd
-								class="grid h-6 w-6 place-content-center rounded-sm border border-b-2 border-white/40 bg-white/10 font-mono"
+								class="grid h-6 w-6 place-content-center rounded-sm border border-b-2 border-white/40 bg-white/10 font-mono group-hover:bg-white/25"
 							>
 								{key}
 							</kbd>
-							<div>
-								{label}
-							</div>
-						</div>
+							<span>{label}</span>
+						</button>
 					{/each}
 				</div>
 

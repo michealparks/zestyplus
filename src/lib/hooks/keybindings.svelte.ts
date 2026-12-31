@@ -12,10 +12,14 @@ export const Keybindings = {
 
 const keybindingCallbacks = new Map<string, () => void>()
 
+/** Does what pressing the key would do. */
+export const triggerKeybinding = (binding: string) => {
+	keybindingCallbacks.get(binding)?.()
+}
+
 export const provideKeybinding = () => {
 	const triggerCallbacks = (event: KeyboardEvent) => {
-		const key = event.key.toLowerCase()
-		keybindingCallbacks.get(key)?.()
+		triggerKeybinding(event.key.toLowerCase())
 	}
 
 	$effect(() => {
