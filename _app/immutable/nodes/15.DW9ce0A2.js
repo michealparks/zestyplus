@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/oO-Zpb70.js";

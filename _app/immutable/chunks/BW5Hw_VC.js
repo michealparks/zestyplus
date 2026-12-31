@@ -1,1 +1,0 @@
-var e=(e,t)=>{let n={h:0,s:0,l:0};return e.getHSL(n),n.h=(n.h+t)%1,n.h<0&&(n.h+=1),e.setHSL(n.h,n.s,n.l),e};export{e as t};
