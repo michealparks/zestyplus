@@ -19,6 +19,10 @@
 	import PageSelector from '#lib/components/PageSelector.svelte'
 	import Wikipedia from '#lib/components/Wikipedia.svelte'
 	import DebugPanel from '#lib/components/DebugPanel.svelte'
+	import {
+		Keybindings,
+		triggerKeybinding,
+	} from '#lib/hooks/keybindings.svelte.js'
 	import { useSettings } from '#lib/hooks/useSettings.svelte.js'
 	import {
 		curtain,
@@ -36,7 +40,11 @@
 	useMidnightFinale()
 </script>
 
-<div class="absolute top-0 left-0 h-dvh w-dvw">
+<div
+	class="absolute top-0 left-0 h-dvh w-dvw select-none"
+	role="presentation"
+	ondblclick={() => triggerKeybinding(Keybindings.Fullscreen)}
+>
 	<Canvas
 		dpr={[1, 1.5]}
 		renderMode="always"

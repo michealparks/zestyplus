@@ -23,7 +23,11 @@
 	provideSpotify()
 
 	useKeybinding(Keybindings.Fullscreen, () => {
-		document.body.requestFullscreen()
+		if (document.fullscreenElement) {
+			document.exitFullscreen()
+		} else {
+			document.body.requestFullscreen()
+		}
 	})
 </script>
 
