@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/CagW4as2.js";

@@ -1,0 +1,1 @@
+import{it as e}from"./Cgvq7dIX.js";var t=e=>{if(Array.isArray(e))for(let t of e)t.dispose();else e?.dispose()},n=e=>{e&&(`traverse`in e?e.traverse(e=>{e.geometry?.dispose(),t(e.material),e.skeleton?.dispose(),`dispose`in e&&typeof e.dispose==`function`&&e.dispose()}):e.dispose())},r=(...t)=>{e(()=>()=>{for(let e of t)n(e)})};export{r as t};
