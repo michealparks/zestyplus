@@ -198,7 +198,7 @@
 			parked = []
 			active.clear()
 			batch = undefined
-			created.batch.dispose()
+			// Threlte disposes the batch and its geometry, but not its material.
 			material.dispose()
 		}
 	})
