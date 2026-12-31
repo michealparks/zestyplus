@@ -244,10 +244,10 @@ export const createBubbles = (
 
 	return {
 		mesh,
+		/** Leaves the mesh itself to Threlte, which disposes it on unmount. */
 		dispose() {
 			geometry.dispose()
 			material.dispose()
-			mesh.dispose()
 		},
 		/** `snare` is the strength of a hit on the frame it lands, otherwise 0. */
 		update(

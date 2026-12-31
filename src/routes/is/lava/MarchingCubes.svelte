@@ -81,10 +81,6 @@
 
 		marchingCubes.update(renderer)
 	})
-
-	$effect(() => {
-		return () => marchingCubes.dispose()
-	})
 </script>
 
 <T

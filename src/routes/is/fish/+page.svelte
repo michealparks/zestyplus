@@ -216,10 +216,10 @@
 	$effect(() => {
 		const current = meshes
 		return () => {
+			// Threlte disposes the meshes, but not what they're made of.
 			for (const { mesh } of current) {
 				mesh.geometry.dispose()
 				mesh.material.dispose()
-				mesh.dispose()
 			}
 		}
 	})

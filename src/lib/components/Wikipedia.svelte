@@ -7,7 +7,8 @@
 	import { splitSentences } from '#lib/sentences.js'
 
 	const GAP_MS = 3000
-	const HOLD_MS = 10_000
+	/** Long enough to read a blurb and talk about it. */
+	const HOLD_MS = 60_000
 	const FIRST_SENTENCE_MS = 900
 	const SENTENCE_STAGGER_MS = 1800
 
@@ -25,14 +26,15 @@
 			id = window.setTimeout(() => {
 				const r = (Math.random() * wikipedia.current.length) | 0
 				const item = wikipedia.current[r]
-				let hold = HOLD_MS
+				// Nothing loaded yet: try again shortly.
+				let hold = 0
 
 				if (item) {
 					const sentences = splitSentences(item.description)
 					event = { date: item.date, sentences }
 
 					// Give the last sentence as much reading time as a lone one
-					hold += (sentences.length - 1) * SENTENCE_STAGGER_MS
+					hold = HOLD_MS + (sentences.length - 1) * SENTENCE_STAGGER_MS
 				}
 
 				id = window.setTimeout(setEvent, hold)
@@ -44,32 +46,16 @@
 		return () => clearTimeout(id)
 	})
 
-	/** Drifts up into focus while fading in. */
-	const focusIn = (_node: Element, { delay = 0 } = {}) => {
+	/** Comes into focus while fading in, without moving. */
+	const focusIn = (_node: Element, { delay = 0 } = {}): TransitionConfig => {
 		const still = prefersReducedMotion.current
 
 		return {
 			delay,
 			duration: 1800,
 			easing: cubicOut,
-			css: (t: number, u: number) =>
-				still
-					? `opacity: ${t}`
-					: `opacity: ${t}; filter: blur(${u * 8}px); transform: translateY(${u * 12}px)`,
-		}
-	}
-
-	/** Letters start spread apart and settle together. */
-	const trackIn: (node: Element) => TransitionConfig = () => {
-		const still = prefersReducedMotion.current
-
-		return {
-			duration: 2000,
-			easing: cubicOut,
-			css: (t: number, u: number) =>
-				still
-					? `opacity: ${t}`
-					: `opacity: ${t}; filter: blur(${u * 6}px); letter-spacing: ${0.12 + u * 0.4}em`,
+			css: (t, u) =>
+				still ? `opacity: ${t}` : `opacity: ${t}; filter: blur(${u * 8}px)`,
 		}
 	}
 </script>
@@ -80,7 +66,7 @@
 		class="absolute top-0 left-0 z-10 flex w-3/4 max-w-xl flex-col gap-2 p-4 text-white"
 	>
 		<p
-			in:trackIn|global
+			in:focusIn|global
 			class="text-2xl leading-none font-light tracking-[0.12em] whitespace-nowrap uppercase"
 		>
 			{event.date}

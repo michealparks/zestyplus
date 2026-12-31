@@ -138,9 +138,9 @@
 	$effect(() => {
 		const mesh = tvs?.mesh
 		return () => {
+			// Threlte disposes the mesh, but not what it's made of.
 			mesh?.geometry.dispose()
 			;(mesh?.material as MeshStandardMaterial | undefined)?.dispose()
-			mesh?.dispose()
 		}
 	})
 
