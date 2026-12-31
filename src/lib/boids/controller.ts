@@ -41,6 +41,18 @@ export class BoidsController {
 	obstaclePulls: Float32Array = new Float32Array()
 
 	/**
+	 * How hard flock entities steer back toward the middle of the world.
+	 * The world edge is a soft ellipsoid inside the box, not its walls, so
+	 * flocks curve away in wide arcs and never pile up along a flat face.
+	 */
+	boundaryWeight = 4
+	/**
+	 * Fraction of the ellipsoid's radius at which the turn-back starts: inside
+	 * it entities fly free, beyond it the pull grows with the square.
+	 */
+	boundaryInner = 0.55
+
+	/**
 	 * Constructor for the BoidsController
 	 * @param boundaryX world size in x axis
 	 * @param boundaryY world size in y axis
@@ -150,6 +162,7 @@ export class BoidsController {
 			const sepVel = this.computeSeparation(entity)
 			const obsVel = this.computeObstacles(entity)
 			const attVel = this.computeAttraction(entity)
+			const homeVel = this.computeBoundary(entity)
 
 			// add components
 			const vx =
@@ -157,19 +170,22 @@ export class BoidsController {
 				this.cohesionWeight * cohVel[0] +
 				50 * this.separationWeight * sepVel[0] +
 				100 * obsVel[0] +
-				this.attractWeight * attVel[0]
+				this.attractWeight * attVel[0] +
+				this.boundaryWeight * homeVel[0]
 			const vy =
 				this.aligmentWeight * aligmentVel[1] +
 				this.cohesionWeight * cohVel[1] +
 				50 * this.separationWeight * sepVel[1] +
 				100 * obsVel[1] +
-				this.attractWeight * attVel[1]
+				this.attractWeight * attVel[1] +
+				this.boundaryWeight * homeVel[1]
 			const vz =
 				this.aligmentWeight * aligmentVel[2] +
 				this.cohesionWeight * cohVel[2] +
 				50 * this.separationWeight * sepVel[2] +
 				100 * obsVel[2] +
-				this.attractWeight * attVel[2]
+				this.attractWeight * attVel[2] +
+				this.boundaryWeight * homeVel[2]
 
 			entity.addVelocity(vx, vy, vz)
 			entity.move(
@@ -368,6 +384,30 @@ export class BoidsController {
 	}
 
 	/**
+	 * Computes the pull back toward the world's middle. Distance is measured
+	 * in the ellipsoid inscribed in the box, so the edge is round and the pull
+	 * points at the centre: past `boundaryInner` it grows with the square of
+	 * how far out the entity is.
+	 */
+	computeBoundary(entity: Entity): [number, number, number] {
+		const hx = this.boundaryX / 2
+		const hy = this.boundaryY / 2
+		const hz = this.boundaryZ / 2
+		const dx = entity.x - hx
+		const dy = entity.y - hy
+		const dz = entity.z - hz
+		const r = Math.sqrt((dx / hx) ** 2 + (dy / hy) ** 2 + (dz / hz) ** 2)
+		const inner = this.boundaryInner
+		if (r <= inner) return [0, 0, 0]
+
+		const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+		if (d <= 0) return [0, 0, 0]
+		const t = (r - inner) / (1 - inner)
+		const s = (t * t) / d
+		return [-dx * s, -dy * s, -dz * s]
+	}
+
+	/**
 	 * Computes obstacle avoidance vector for the given entity
 	 * @param {Entity} entity
 	 * @returns {Array} obstacle avoidance vector
@@ -398,27 +438,6 @@ export class BoidsController {
 				}
 			}
 		)
-
-		// avoid boundary limits
-		const boundaryObstacleRadius = this.obstacleRadius / 4
-		const distX = this.boundaryX - entity.x
-		const distY = this.boundaryY - entity.y
-		const distZ = this.boundaryZ - entity.z
-		if (entity.x < boundaryObstacleRadius && Math.abs(entity.x) > 0) {
-			avoidX += 1 / entity.x
-		} else if (distX < boundaryObstacleRadius && distX > 0) {
-			avoidX -= 1 / distX
-		}
-		if (entity.y < boundaryObstacleRadius && Math.abs(entity.y) > 0) {
-			avoidY += 1 / entity.y
-		} else if (distY < boundaryObstacleRadius && distY > 0) {
-			avoidY -= 1 / distY
-		}
-		if (entity.z < boundaryObstacleRadius && Math.abs(entity.z) > 0) {
-			avoidZ += 1 / entity.z
-		} else if (distZ < boundaryObstacleRadius && distZ > 0) {
-			avoidZ -= 1 / distZ
-		}
 
 		return [avoidX, avoidY, avoidZ]
 	}

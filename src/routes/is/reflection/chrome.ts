@@ -10,7 +10,6 @@ import {
 	mix,
 	mx_noise_float,
 	normalize,
-	normalWorld,
 	positionGeometry,
 	positionWorld,
 	reflect,
@@ -21,7 +20,7 @@ import {
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu'
 
 export const SHOCK_COUNT = 4
-export const DROP_COUNT = 8
+export const SPIKE_COUNT = 21
 
 type Vec3Node = Node<'vec3'>
 type FloatNode = Node<'float'>
@@ -50,8 +49,8 @@ export const createUniforms = () => ({
 	shocks: vec4Uniforms(SHOCK_COUNT),
 	/** Seconds since each shockwave started. */
 	shockAges: Array.from({ length: SHOCK_COUNT }, () => uniform(100)),
-	/** Bulges reaching for droplets: direction, and height. */
-	bulges: vec4Uniforms(DROP_COUNT),
+	/** Ferrofluid spikes: direction, and height. */
+	spikes: vec4Uniforms(SPIKE_COUNT),
 	/** Tall strips and a wide panel, orbiting the blob. */
 	lights: [light(0.35, 1.5), light(0.6, 0.9), light(0.12, 2)],
 	/** Brightness of the lights. */
@@ -121,10 +120,15 @@ const createSurface = (u: Uniforms) =>
 			)
 		})
 
-		for (const bulge of u.bulges) {
-			height.addAssign(
-				exp(dot(direction, bulge.xyz).sub(1).mul(22)).mul(bulge.w)
-			)
+		// Straight-sided cones, rounded off at the tip and flared at the base
+		const tip = 0.05
+		for (const spike of u.spikes) {
+			const away = float(1).sub(dot(direction, spike.xyz)).max(0).mul(2)
+			const slope = away
+				.add(tip * tip)
+				.sqrt()
+				.sub(tip)
+			height.addAssign(exp(slope.mul(-10)).mul(spike.w))
 		}
 
 		return u.radius.mul(height.add(1))
@@ -173,11 +177,5 @@ export const createBlobMaterial = (u: Uniforms) => {
 	const material = new MeshBasicNodeMaterial()
 	material.positionNode = direction.mul(surface(direction) as FloatNode)
 	material.colorNode = createChrome(u, normal)
-	return material
-}
-
-export const createDropMaterial = (u: Uniforms) => {
-	const material = new MeshBasicNodeMaterial()
-	material.colorNode = createChrome(u, normalWorld)
 	return material
 }

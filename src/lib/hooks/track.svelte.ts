@@ -8,20 +8,29 @@ import { fetchPlaylistDetails } from '#lib/api/spotify/playlist.js'
 
 interface Context {
 	current: TrackInfo | undefined
+	/**
+	 * `Date.now()` when the song started, worked out from its progress when it
+	 * was fetched. Only meaningful while `current` is set.
+	 */
+	startedAt: number
 }
 
 const key = Symbol('current-track-context')
 
 const fetchPlaylistMetadata = true
+/** Re-check at least this often, to catch skips, seeks and pauses. */
+const resyncMs = 20_000
 
 export const provideTrack = () => {
 	let timerID = 0
 	let current = $state.raw<TrackInfo>()
+	let startedAt = $state(0)
 	let playlistID = $state<string>()
 
 	const fetchTrack = async () => {
 		try {
 			const response = await fetchCurrentlyPlayingTrack()
+			if (response) startedAt = Date.now() - response.progress_ms
 			current = response
 		} catch {
 			current = undefined
@@ -38,7 +47,7 @@ export const provideTrack = () => {
 
 		const timeLeft = current.item.duration_ms - current.progress_ms + 1000
 
-		timerID = setTimeout(fetchTrack, timeLeft)
+		timerID = setTimeout(fetchTrack, Math.min(timeLeft, resyncMs))
 	}
 
 	const spotify = useSpotify()
@@ -81,6 +90,9 @@ export const provideTrack = () => {
 	setContext<Context>(key, {
 		get current() {
 			return current
+		},
+		get startedAt() {
+			return startedAt
 		},
 	})
 }

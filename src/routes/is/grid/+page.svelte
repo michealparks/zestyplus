@@ -1,11 +1,14 @@
 <script lang="ts">
 	import {
+		usePostProcessing,
+		usePostProcessingOptions,
+	} from '#lib/hooks/postprocessing.svelte.js'
+	import {
 		Color,
 		InstancedMesh,
 		Matrix4,
 		Quaternion,
 		Vector3,
-		RenderPipeline,
 		MeshToonNodeMaterial,
 	} from 'three/webgpu'
 	import { toonOutlinePass } from 'three/tsl'
@@ -15,26 +18,15 @@
 	import Reflection from '#lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
-	const { renderer, scene, camera, renderMode, size } = useThrelte()
+	const { size } = useThrelte()
 
-	const postProcessing = new RenderPipeline(renderer)
-
-	$effect(() => {
-		postProcessing.renderer.setSize($size.width, $size.height)
+	// Render through the toon outline pass instead of the default render.
+	usePostProcessing(({ scene, camera }) => {
+		const outline = toonOutlinePass(scene, camera)
+		return { output: outline, dispose: [outline] }
 	})
-
-	$effect(() => {
-		postProcessing.outputNode = toonOutlinePass(scene, $camera)
-	})
-
-	$effect(() => {
-		renderMode.set('manual')
-		return () => renderMode.set('always')
-	})
-
-	useTask(() => {
-		postProcessing.render()
-	})
+	// Flat toon shading reads better clean.
+	usePostProcessingOptions({ grain: 0 })
 
 	const count = 12
 	const gap = 1

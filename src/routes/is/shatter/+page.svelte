@@ -1,12 +1,13 @@
 <script lang="ts">
+	import { usePostProcessing } from '#lib/hooks/postprocessing.svelte.js'
 	import {
 		BoxGeometry,
 		BufferGeometry,
+		Color,
 		CapsuleGeometry,
 		Float32BufferAttribute,
 		MeshPhysicalNodeMaterial,
 		NeutralToneMapping,
-		RenderPipeline,
 		SphereGeometry,
 		DirectionalLight,
 		Fog,
@@ -16,8 +17,31 @@
 		Vector3,
 	} from 'three/webgpu'
 	import { ConvexObjectBreaker } from 'three/addons'
-	import { pass } from 'three/tsl'
+	import {
+		Fn,
+		atan,
+		floor,
+		fract,
+		luminance,
+		materialEmissive,
+		mix,
+		mx_noise_float,
+		mx_worley_noise_vec2,
+		pass,
+		positionLocal,
+		screenSize,
+		screenUV,
+		sin,
+		smoothstep,
+		step,
+		uniform,
+		vec2,
+		vec3,
+		vec4,
+	} from 'three/tsl'
 	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+	import type Node from 'three/src/nodes/core/Node.js'
+	import type UniformNode from 'three/src/nodes/core/UniformNode.js'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		Collider,
@@ -30,8 +54,7 @@
 	import { useAnalyser, LOG_BIN_COUNT } from '#lib/analyser.svelte.js'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 
-	const { scene, camera, renderer, autoRender, renderStage, toneMapping } =
-		useThrelte()
+	const { scene, toneMapping, camera } = useThrelte()
 
 	// The default AgX tone mapping pulls saturated colors toward gray, which
 	// left the shards looking flat outside their highlights. Neutral keeps
@@ -74,6 +97,12 @@
 	/** Spectrum bins the shards are spread across, bass near the impact. */
 	const BIN_MIN = 4
 	const BIN_MAX = Math.min(110, LOG_BIN_COUNT - 1)
+	/** Seconds for broken faces to lose about two thirds of their heat. */
+	const COOL_TIME = 1.6
+	/** How much a loud band warms its shards back up. */
+	const REHEAT = 0.55
+	/** Heat the seams glow with as a cube pulls itself back together. */
+	const REFORM_HEAT = 0.7
 
 	// --- Types ----------------------------------------------------------------
 
@@ -96,7 +125,10 @@
 		material: MeshPhysicalNodeMaterial
 		/** Freshly broken faces: rougher, and they glow. */
 		inner: MeshPhysicalNodeMaterial
-		hue: number
+		/** How hot the broken faces are: 1 just broken, cooling toward 0. */
+		heat: number
+		/** The heat the broken faces' crust pattern follows, music included. */
+		heatUniform: UniformNode<'float', number>
 		bin: number
 		/** Center in the cube's frame at the moment of breaking. */
 		localPos: Vector3
@@ -173,47 +205,134 @@
 	const rimLight = new DirectionalLight('#9cc3ff', 2.5)
 	rimLight.position.set(-4, 3, -6)
 
+	// --- Impact frames ----------------------------------------------------------
+	// On the biggest hits the picture flips for a few frames, as in a comic:
+	// a white page, everything solid in black, molten faces in red, and speed
+	// lines bursting from where the shot landed.
+
+	/** 1 while an impact frame shows, 0 otherwise. */
+	const impact = uniform(0)
+	/** Where the shot landed, in screen UV. */
+	const impactCenter = uniform(new Vector3(0.5, 0.5, 0))
+	/** Reshuffles the speed lines for each impact. */
+	const impactSeed = uniform(0)
+	/** When the current impact began, or -Infinity. */
+	let impactAt = -Infinity
+	/** Seconds [from, to) the inverted picture shows: a hit, a gap, a hit. */
+	const IMPACT_FLASHES = [
+		[0, 0.06],
+		[0.09, 0.14],
+	]
+	const SPEED_LINES = 140
+	const impactPaper = vec3(2.2)
+	const impactInk = vec3(0)
+	const impactRed = vec3(2.4, 0.08, 0.02)
+
+	const hash = (x: Node<'float'>) => fract(sin(x.mul(12.9898)).mul(43758.5453))
+
+	const startImpact = (at: Vector3) => {
+		const projected = v2.copy(at).project(camera.current)
+		impactCenter.value.set(0.5 + projected.x / 2, 0.5 - projected.y / 2, 0)
+		impactSeed.value = Math.random() * 100
+		impactAt = time
+	}
+
+	const updateImpact = () => {
+		const t = time - impactAt
+		impact.value = IMPACT_FLASHES.some(([from, to]) => t >= from && t < to)
+			? 1
+			: 0
+	}
+
 	// Bloom the brightest parts: glowing broken faces, glints, the flash.
-	autoRender.set(false)
-	$effect(() => () => autoRender.set(true))
-
-	const pipeline = new RenderPipeline(renderer)
-	$effect(() => () => pipeline.dispose())
-
-	$effect(() => {
-		const scenePass = pass(scene, $camera)
+	usePostProcessing(({ scene, camera }) => {
+		const scenePass = pass(scene, camera)
 		const sceneColor = scenePass.getTextureNode('output')
+		const depth = scenePass.getTextureNode('depth')
 		const bloomPass = bloom(sceneColor, 0.6, 0.4, 0.8)
-		pipeline.outputNode = sceneColor.add(bloomPass)
-		pipeline.needsUpdate = true
-		return () => {
-			bloomPass.dispose()
-			scenePass.dispose()
+		const lit = sceneColor.add(bloomPass)
+
+		const inverted = Fn(() => {
+			const solid = step(depth, 0.99999)
+			const hot = smoothstep(0.35, 0.6, luminance(lit.rgb))
+
+			// Wedges around the impact: thin near it, wider further out, each
+			// starting at its own distance.
+			const offset = screenUV
+				.sub(impactCenter.xy)
+				.mul(vec2(screenSize.x.div(screenSize.y), 1))
+			const wedge = floor(
+				atan(offset.y, offset.x).div(Math.PI * 2).add(0.5).mul(SPEED_LINES)
+			).add(impactSeed)
+			const isLine = step(0.72, hash(wedge))
+			const start = hash(wedge.add(17.3)).mul(0.25).add(0.12)
+			const line = isLine.mul(step(start, offset.length()))
+
+			const background = mix(impactPaper, impactInk, line)
+			const object = mix(impactInk, impactRed, hot)
+			return vec4(mix(background, object, solid), 1)
+		})()
+
+		return {
+			output: mix(lit, inverted, impact),
+			dispose: [bloomPass, scenePass],
 		}
 	})
 
-	useTask(() => pipeline.render(), { stage: renderStage })
+	// --- Molten colour --------------------------------------------------------
 
-	/** Polished, coated surface shared by whole cubes and outer faces. */
+	/** Cooling glow, from dark through deep red and orange to yellow-white. */
+	const heatStops = [
+		new Color('#000000'),
+		new Color('#4a0802'),
+		new Color('#c8300a'),
+		new Color('#ff8c2a'),
+		new Color('#fff0c8'),
+	]
+
+	/** Sets `out` to the glow colour for heat 0–1. */
+	const heatColor = (heat: number, out: Color) => {
+		const x = clamp01(heat) * (heatStops.length - 1)
+		const i = Math.min(Math.floor(x), heatStops.length - 2)
+		return out.lerpColors(heatStops[i], heatStops[i + 1], x - i)
+	}
+
+	/**
+	 * Obsidian: near-black volcanic glass, mirror-smooth, with a faint oily
+	 * sheen. Shared by whole cubes and the outer faces of pieces.
+	 */
 	const surfaceMaterial = () =>
 		new MeshPhysicalNodeMaterial({
-			roughness: 0.12,
+			color: '#0c0b10',
+			roughness: 0.08,
 			metalness: 0,
 			clearcoat: 1,
-			clearcoatRoughness: 0.03,
-			ior: 1.6,
-			iridescence: 0.35,
+			clearcoatRoughness: 0.02,
+			ior: 1.5,
+			iridescence: 0.25,
 			iridescenceIOR: 1.3,
 		})
 
-	/** The rougher face left where the cube was cut. */
-	const fractureMaterial = () =>
-		new MeshPhysicalNodeMaterial({
-			roughness: 0.55,
+	/**
+	 * The face left where the cube was cut open: molten rock under a crust.
+	 * Freshly broken it glows all over; as it cools, dark plates of crust
+	 * close over it until only the seams between them still glow.
+	 */
+	const fractureMaterial = (heat: UniformNode<'float', number>) => {
+		const material = new MeshPhysicalNodeMaterial({
+			color: '#1a0e0b',
+			roughness: 0.75,
 			metalness: 0,
-			clearcoat: 0.3,
-			clearcoatRoughness: 0.4,
 		})
+		const p = positionLocal.mul(7)
+		const cells = mx_worley_noise_vec2(p)
+		const seamWidth = mix(0.03, 0.6, heat)
+		const seams = smoothstep(seamWidth, 0, cells.y.sub(cells.x))
+		const swirl = mx_noise_float(p.mul(0.6)).mul(0.5).add(0.5)
+		const plates = heat.mul(heat).mul(mix(0.35, 1, swirl))
+		material.emissiveNode = materialEmissive.mul(seams.max(plates))
+		return material
+	}
 
 	// --- State ----------------------------------------------------------------
 
@@ -307,8 +426,6 @@
 		makeRoom(MAX_GROUPS - 1)
 		const size = rand(1, 1.5)
 		const material = surfaceMaterial()
-		material.color.set('#e9edf3')
-		material.iridescence = 0.6
 		const mesh = new Mesh(new BoxGeometry(size, size, size), material)
 		mesh.castShadow = mesh.receiveShadow = true
 		mesh.scale.setScalar(0.001)
@@ -551,7 +668,8 @@
 		ranked.forEach(({ mesh }, i) => {
 			const t = ranked.length > 1 ? i / (ranked.length - 1) : 0
 			const material = surfaceMaterial()
-			const inner = fractureMaterial()
+			const heatUniform = uniform(1)
+			const inner = fractureMaterial(heatUniform)
 			const localPos = mesh.position.clone()
 			mesh.geometry = splitFaces(mesh.geometry, localPos, c.size / 2)
 			mesh.position.set(0, 0, 0)
@@ -566,7 +684,8 @@
 				mesh,
 				material,
 				inner,
-				hue: t * 0.75,
+				heat: 1,
+				heatUniform,
 				bin: Math.round(BIN_MIN + t * (BIN_MAX - BIN_MIN)),
 				localPos,
 				homePos,
@@ -601,6 +720,7 @@
 	) => {
 		aimShards(g, impact, normal, strength)
 		for (const shard of g.shards) {
+			shard.heat = 1
 			const body = shard.body
 			if (!body) continue
 			body.setBodyType(rapier.RigidBodyType.Dynamic, true)
@@ -771,6 +891,7 @@
 				) {
 					slowmoAt = time
 					timeScale = SLOWMO_SCALE
+					startImpact(tip)
 				}
 			}
 			p.mesh.position.copy(p.pos)
@@ -827,6 +948,7 @@
 		detectPunch(delta)
 		updateProjectiles(dt)
 		updateFlashes(dt)
+		updateImpact()
 
 		// The intact cube grows in, spins, and glows a little on punches.
 		if (cube) {
@@ -838,8 +960,10 @@
 			)
 			cube.quat.premultiply(q1)
 			cube.body?.setNextKinematicRotation(cube.quat)
+			// Heat showing through the glass on punches.
 			const glow = clamp01(analyser.punch / punchPeak)
-			cube.mesh.material.emissive.setScalar(glow * glow * 0.4)
+			heatColor(0.25 + glow * 0.25, cube.mesh.material.emissive)
+			cube.mesh.material.emissiveIntensity = glow * glow * 0.8
 		}
 
 		const total = groups.reduce((n, g) => n + g.shards.length, 0)
@@ -860,6 +984,8 @@
 				const t = clamp01((time - g.since) / REFORM_DURATION)
 				const e = easeInOutCubic(t)
 				for (const shard of g.shards) {
+					// The seams warm up as they close, and cool once whole.
+					shard.heat = Math.max(shard.heat, REFORM_HEAT * e)
 					shard.body?.setNextKinematicTranslation(
 						v1.lerpVectors(shard.startPos, shard.homePos, e)
 					)
@@ -883,23 +1009,23 @@
 			}
 		}
 
-		// Color by frequency: each shard listens to one spectrum bin.
+		// Broken faces cool over time (at slow-motion speed too), and each
+		// shard's spectrum bin warms it back up. The obsidian stays black.
 		const spectrum = analyser.logSmooth01
+		const cooling = Math.exp(-dt / COOL_TIME)
 		for (const g of groups) {
 			for (const shard of g.shards) {
+				shard.heat *= cooling
 				const v = spectrum[shard.bin] ?? 0
-				// Polished outside: rich color, a little glow on loud bins.
-				// A floor of self-glow keeps the hue showing on faces turned away
-				// from the light, instead of sinking to black.
-				shard.material.color.setHSL(shard.hue, 0.9, 0.38 + 0.2 * v)
-				shard.material.emissive
-					.setHSL(shard.hue, 1, 0.5)
-					.multiplyScalar(0.12 + v * v * 0.8)
-				// Broken faces: pale, and they light up with their band.
-				shard.inner.color.setHSL(shard.hue, 0.55, 0.62)
-				shard.inner.emissive
-					.setHSL(shard.hue, 1, 0.55)
-					.multiplyScalar(0.06 + v * v * 3)
+				const heat = clamp01(shard.heat + v * v * REHEAT)
+				shard.heatUniform.value = heat
+				// The colour of the hottest part; the crust pattern dims the rest.
+				heatColor(0.45 + heat * 0.55, shard.inner.emissive)
+				shard.inner.emissiveIntensity = 1 + heat * 4
+				// A dim ember in the glass, only while it's really hot, so cooled
+				// obsidian stays black.
+				heatColor(0.5, shard.material.emissive)
+				shard.material.emissiveIntensity = heat ** 4 * 0.4
 			}
 		}
 	})
@@ -974,4 +1100,9 @@
 	<T is={f.mesh} />
 {/each}
 
-<Lightformer />
+<!-- Reflections for the obsidian: a warm glow, a pale key, a cool rim. -->
+<Lightformer
+	color1="#ff5a14"
+	color2="#f2f4ff"
+	color3="#3050ff"
+/>

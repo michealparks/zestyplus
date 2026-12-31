@@ -1,3 +1,4 @@
+import { disposeOnUnmount } from '#lib/hooks/disposeOnUnmount.svelte.js'
 import {
 	AdditiveBlending,
 	Color,
@@ -98,6 +99,9 @@ export const useTurntable = (parts: {
 		const hz = RING_HIGH_HZ * (RING_LOW_HZ / RING_HIGH_HZ) ** t
 		return { mesh, material, hz }
 	})
+
+	// Built in code, so Threlte won't dispose their geometry and materials.
+	disposeOnUnmount(...rings.map((ring) => ring.mesh))
 
 	// --- Power light -------------------------------------------------------
 

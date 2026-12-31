@@ -1,13 +1,21 @@
 import { Matrix4, Vector3, type InstancedMesh } from 'three/webgpu'
 
 export interface Surface {
+	floorY: number
 	/** Height of the topmost surface at a point. */
 	heightAt: (x: number, z: number) => number
-	/** Writes the upward normal at a point, and returns it. */
+	/** Writes the upward normal at a point, ignoring sheer drops nearby. */
 	normalAt: (x: number, z: number, target: Vector3) => Vector3
+	/**
+	 * Writes the level direction from a point at height `y` inside something
+	 * to the nearest open air, or zero if there's none close by.
+	 */
+	wallAt: (x: number, z: number, y: number, target: Vector3) => Vector3
 }
 
 const cell = 0.4
+/** Neighbouring cells further apart than this are a drop, not a slope. */
+const sheer = 0.6
 
 /** Maps the tops of every instance of a mesh, as seen from above. */
 export const createSurface = (mesh: InstancedMesh, floorY: number): Surface => {
@@ -60,22 +68,66 @@ export const createSurface = (mesh: InstancedMesh, floorY: number): Surface => {
 		}
 	}
 
-	const heightAt = (x: number, z: number) => {
-		const column = Math.round((x - minX) / cell)
-		const row = Math.round((z - minZ) / cell)
-		return column < 0 || row < 0 || column >= columns || row >= rows
+	const cellAt = (column: number, row: number) =>
+		column < 0 || row < 0 || column >= columns || row >= rows
 			? floorY
 			: heights[row * columns + column]
+
+	const heightAt = (x: number, z: number) => {
+		const u = (x - minX) / cell
+		const v = (z - minZ) / cell
+		const column = Math.floor(u)
+		const row = Math.floor(v)
+		const p = cellAt(column, row)
+		const q = cellAt(column + 1, row)
+		const r = cellAt(column, row + 1)
+		const s = cellAt(column + 1, row + 1)
+
+		// Blend along slopes, but keep edges sharp
+		if (Math.max(p, q, r, s) - Math.min(p, q, r, s) > sheer * 2) {
+			return cellAt(Math.round(u), Math.round(v))
+		}
+		const fu = u - column
+		const fv = v - row
+		return (p * (1 - fu) + q * fu) * (1 - fv) + (r * (1 - fu) + s * fu) * fv
 	}
 
-	const normalAt = (x: number, z: number, target: Vector3) =>
-		target
+	/** Slope between two points a cell either side, from whichever are level. */
+	const slope = (before: number, here: number, after: number) => {
+		const a = here - before
+		const b = after - here
+		const useA = Math.abs(a) < sheer
+		const useB = Math.abs(b) < sheer
+		return ((useA ? a : 0) + (useB ? b : 0)) / (cell * (+useA + +useB || 1))
+	}
+
+	const normalAt = (x: number, z: number, target: Vector3) => {
+		const here = heightAt(x, z)
+		return target
 			.set(
-				heightAt(x - cell, z) - heightAt(x + cell, z),
-				cell * 2,
-				heightAt(x, z - cell) - heightAt(x, z + cell)
+				-slope(heightAt(x - cell, z), here, heightAt(x + cell, z)),
+				1,
+				-slope(heightAt(x, z - cell), here, heightAt(x, z + cell))
 			)
 			.normalize()
+	}
 
-	return { heightAt, normalAt }
+	const wallAt = (x: number, z: number, y: number, target: Vector3) => {
+		for (let reach = cell; reach < 3; reach += cell) {
+			target.set(0, 0, 0)
+			for (let i = 0; i < 8; i += 1) {
+				const angle = (i / 8) * Math.PI * 2
+				const dx = Math.cos(angle)
+				const dz = Math.sin(angle)
+				if (heightAt(x + dx * reach, z + dz * reach) <= y) {
+					target.x += dx
+					target.z += dz
+				}
+			}
+			if (target.lengthSq() > 0.01) return target.normalize()
+		}
+		return target.set(0, 0, 0)
+	}
+
+	return { floorY, heightAt, normalAt, wallAt }
 }

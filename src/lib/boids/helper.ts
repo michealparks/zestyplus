@@ -41,9 +41,7 @@ export class ControlHelper {
 	addBoids(count = 50) {
 		const boundary = this.boidsController.getBoundary()
 		for (let i = 0; i < count; i++) {
-			const x = Math.floor(Math.random() * boundary[0])
-			const y = Math.floor(Math.random() * boundary[1])
-			const z = Math.floor(Math.random() * boundary[2])
+			const [x, y, z] = randomInEllipsoid(boundary, 0.8)
 			const vx = Math.random() * 4 - 2
 			const vy = Math.random() * 4 - 2
 			const vz = Math.random() * 4 - 2
@@ -62,9 +60,7 @@ export class ControlHelper {
 	addObstacles(obstacleCount = 5) {
 		const boundary = this.boidsController.getBoundary()
 		for (let i = 0; i < obstacleCount; i++) {
-			const x = Math.floor(Math.random() * boundary[0])
-			const y = Math.floor(Math.random() * boundary[1])
-			const z = Math.floor(Math.random() * boundary[2])
+			const [x, y, z] = randomInEllipsoid(boundary, 0.8)
 
 			const entity = new Entity(Entity.OBSTACLE_ENTITY, x, y, z)
 			this.boidsController.addObstacleEntity(entity)
@@ -85,4 +81,25 @@ export class ControlHelper {
 			'Add Obs (' + this.boidsController.getObstacleEntities().length + ')'
 		)
 	}
+}
+
+/**
+ * A random point inside the ellipsoid inscribed in the world box, shrunk to
+ * `fill` of its radius, so nothing starts out marking the box's corners.
+ */
+function randomInEllipsoid(
+	[bx, by, bz]: [number, number, number],
+	fill: number
+): [number, number, number] {
+	let x: number, y: number, z: number
+	do {
+		x = Math.random() * 2 - 1
+		y = Math.random() * 2 - 1
+		z = Math.random() * 2 - 1
+	} while (x * x + y * y + z * z > 1)
+	return [
+		(bx / 2) * (1 + x * fill),
+		(by / 2) * (1 + y * fill),
+		(bz / 2) * (1 + z * fill),
+	]
 }

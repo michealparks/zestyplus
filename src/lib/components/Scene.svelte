@@ -4,10 +4,14 @@
 	import { useThrelte } from '@threlte/core/webgpu'
 	import { Suspense } from '@threlte/extras/webgpu'
 	import { revealScene } from '#lib/hooks/curtain.svelte.js'
+	import { providePostProcessing } from '#lib/hooks/postprocessing.svelte.js'
 
 	let { children }: { children: Snippet } = $props()
 
 	const { renderer, scene, camera } = useThrelte()
+
+	// Every route renders through one shared pipeline.
+	providePostProcessing()
 
 	// Routes suspend while loading (e.g. `suspend(useGltf(...))`). The
 	// Suspense stays mounted across routes, so track it here rather than

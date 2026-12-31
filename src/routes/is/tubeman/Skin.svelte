@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { disposeOnUnmount } from '#lib/hooks/disposeOnUnmount.svelte.js'
 	import { untrack } from 'svelte'
 	import { T, useTask } from '@threlte/core/webgpu'
 	import {
@@ -83,6 +84,7 @@
 
 	mesh.geometry = geometry
 	mesh.bind(skeleton)
+	disposeOnUnmount(geometry, skeleton)
 
 	const up = new Vector3(0, 1, 0)
 	const prev = new Vector3()
@@ -125,7 +127,11 @@
 	})
 </script>
 
-<T is={mesh}>
+<T
+	is={mesh}
+	castShadow
+	receiveShadow
+>
 	<T.MeshStandardMaterial
 		color={props.color ?? 'red'}
 		side={DoubleSide}

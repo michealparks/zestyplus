@@ -63,15 +63,15 @@
 					<small>Not sure what to play?</small>
 
 					<a
-						class="btn btn-sm text-xs"
-						href="https://open.spotify.com/playlist/3TfXpq49b3Q93pCz4SfB7K?si=bf8730839a6844af&nd=1&dlsi=234712d881d24f8f"
+						class="btn btn-sm preset-outlined-secondary-500 text-xs"
+						href="https://open.spotify.com/playlist/4tVBE82yQc4TifaJJi1RLg?si=212a6543d58945a8"
 						target="_blank"
 					>
-						2025 Playlist
+						2026 Playlist
 					</a>
 				</div>
 
-				<hr />
+				<hr class="border-secondary-500 w-full border-t opacity-50" />
 
 				<div class="flex flex-col justify-between gap-1.5 text-xs">
 					<h4 class="text-sm"><strong>Keybindings</strong></h4>
@@ -85,7 +85,7 @@
 					{/each}
 				</div>
 
-				<hr class="border" />
+				<hr class="border-secondary-500 w-full border-t opacity-50" />
 
 				<Spotify />
 			</div>

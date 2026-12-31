@@ -1,5 +1,4 @@
-import { fetchAuthCode } from './auth.svelte'
-import { token } from './token'
+import { spotifyFetch } from './auth.svelte'
 
 export interface PlaylistDetails {
 	tracks: {
@@ -14,22 +13,8 @@ export const fetchPlaylistDetails = async (
 	const url = `https://api.spotify.com/v1/playlists/${playlistID}`
 
 	try {
-		const response = await fetch(url, {
-			headers: {
-				Authorization: `Bearer ${token.access}`,
-				'Content-Type': 'application/json',
-			},
-		})
-
-		if (response.status === 401) {
-			const { state } = await fetchAuthCode()
-
-			if (state === 'logged-in') {
-				return fetchPlaylistDetails(playlistID)
-			}
-
-			return
-		}
+		// Refreshes the token itself if it has expired.
+		const response = await spotifyFetch(url)
 
 		if (!response.ok) {
 			console.error(

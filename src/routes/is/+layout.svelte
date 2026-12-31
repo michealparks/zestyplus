@@ -18,8 +18,7 @@
 	import Costco from '#lib/components/Costco.svelte'
 	import PageSelector from '#lib/components/PageSelector.svelte'
 	import Wikipedia from '#lib/components/Wikipedia.svelte'
-	import AudioAnalyserDebug from '#lib/components/AudioAnalyserDebug.svelte'
-	import CountdownDebug from '#lib/components/CountdownDebug.svelte'
+	import DebugPanel from '#lib/components/DebugPanel.svelte'
 	import { useSettings } from '#lib/hooks/useSettings.svelte.js'
 	import {
 		curtain,
@@ -60,8 +59,7 @@
 ></div>
 
 {#if showDebug.current}
-	<AudioAnalyserDebug />
-	<CountdownDebug />
+	<DebugPanel />
 {/if}
 
 <PageTransition />

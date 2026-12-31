@@ -36,11 +36,7 @@
 	}
 </script>
 
-<div
-	class="fixed top-2 left-2 z-100 w-64 bg-black/80 p-4 text-xs text-[#f3f3f3] backdrop-blur-sm"
->
-	<h2 class="mb-2 text-sm font-semibold">Countdown Debug</h2>
-
+<div>
 	<dl class="mb-3 grid grid-cols-2 gap-y-1 tabular-nums">
 		<dt class="opacity-80">state</dt>
 		<dd class="text-right">{countdown.displayState}</dd>

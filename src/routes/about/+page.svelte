@@ -26,13 +26,13 @@
 
 		<div class="flex gap-2">
 			<a
-				class="btn btn-sm variant-gradient-warning-error flex items-center gap-1 bg-linear-to-br"
+				class="btn btn-sm preset-outlined-primary-500 text-primary-500 flex items-center gap-1"
 				href={resolve('/')}
 			>
 				<span class="text-xs">←</span>
 			</a>
 			<a
-				class="btn btn-sm variant-gradient-warning-error flex items-center gap-1 bg-linear-to-br"
+				class="btn btn-sm preset-outlined-primary-500 text-primary-500 flex items-center gap-1"
 				href={resolve('/is/lines')}
 			>
 				<span class="text-xs">get zesty</span> 🤌
@@ -42,7 +42,7 @@
 		<div class="flex flex-col gap-2 pt-12 text-sm">
 			<div>
 				Emojis by <a
-					class="code"
+					class="underline underline-offset-4 hover:no-underline"
 					href="https://emojikitchen.dev/"
 					target="_blank"
 				>
@@ -50,8 +50,8 @@
 				</a>
 			</div>
 			<div>
-				Food models by <a
-					class="code"
+				Food, sea life and train models by <a
+					class="underline underline-offset-4 hover:no-underline"
 					href="https://quaternius.com"
 					target="_blank"
 				>
@@ -60,14 +60,14 @@
 			</div>
 			<div>
 				"Old Television" model by <a
-					class="code"
+					class="underline underline-offset-4 hover:no-underline"
 					href="https://sketchfab.com/3d-models/old-television-86c2567eddd0460cb3127be05cc66450"
 					target="_blank"
 				>
 					Nathan Sioui
 				</a>
 				(<a
-					class="code"
+					class="underline underline-offset-4 hover:no-underline"
 					href="https://creativecommons.org/licenses/by/4.0/"
 					target="_blank"
 				>
@@ -76,7 +76,7 @@
 			</div>
 			<div>
 				Powered by <a
-					class="code"
+					class="underline underline-offset-4 hover:no-underline"
 					target="_blank"
 					href="https://svelte.dev"
 				>
@@ -84,7 +84,7 @@
 				</a>
 				and
 				<a
-					class="code"
+					class="underline underline-offset-4 hover:no-underline"
 					target="_blank"
 					href="https://threlte.xyz"
 				>

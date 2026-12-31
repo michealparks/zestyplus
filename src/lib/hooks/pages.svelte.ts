@@ -5,6 +5,9 @@ import { shuffle } from '../array'
 import { modules } from '../../modules'
 import omit from '../excludePages'
 import { useCountdown } from './useCountdown.svelte'
+import { useTrack } from './track.svelte'
+import { useAnalyser } from '../analyser.svelte'
+import { fallbackEveryMs, nextCut } from '../pageCuts'
 
 export const pages = [
 	...new Set(
@@ -62,36 +65,82 @@ export const useMidnightFinale = () => {
 	})
 }
 
+/** After a switch is due, wait up to this long for a beat to land it on. */
+const beatWindowMs = 3000
+
+/**
+ * Moves through the pages about twice per song (see `cutPoints`), or every
+ * two minutes without Spotify. Any page change, manual or not, resets the
+ * plan, and the New Year's party is never interrupted.
+ */
 export const useSchedulePageCycle = () => {
 	const countdown = useCountdown()
+	const track = useTrack()
+	const analyser = useAnalyser()
 
-	const schedule = (): number => {
-		const fiveMinutes = 1000 * 60 * 5
-		const thirtySeconds = 1000 * 30
-		// five minutes, give or take thirty seconds
-		const duration = fiveMinutes + (Math.random() - 0.5) * 2 * thirtySeconds
-		return window.setTimeout(() => {
-			const { displayState } = countdown
-			if (displayState === 'finale' || displayState === 'celebrating') {
-				// Don't leave in the middle of the party
-				timerID = schedule()
-				return
-			}
-			transitionPage(-1)
-		}, duration)
+	/** When the page last changed, as `Date.now()`. */
+	let lastChangeAt = Date.now()
+	/** Bumped on every page change, to plan again from there. */
+	let changes = $state(0)
+	/** A switch that is due and waiting for a beat. */
+	let beatID = 0
+	let waitingForBeat = false
+
+	const cut = () => {
+		waitingForBeat = false
+		const { displayState } = countdown
+		if (displayState === 'finale' || displayState === 'celebrating') {
+			// Don't leave in the middle of the party; plan again from now.
+			lastChangeAt = Date.now()
+			changes += 1
+			return
+		}
+		transitionPage(-1)
 	}
 
-	let timerID = -1
+	// Land the switch on a kick or a strong hit if one comes soon.
+	const cutOnBeat = () => {
+		waitingForBeat = true
+		const giveUpAt = performance.now() + beatWindowMs
+		const check = () => {
+			const beat =
+				analyser.kickOnset || (analyser.onset && analyser.onsetStrength > 0.5)
+			if (beat || performance.now() >= giveUpAt) cut()
+			else beatID = requestAnimationFrame(check)
+		}
+		check()
+	}
+
+	const stopWaitingForBeat = () => {
+		cancelAnimationFrame(beatID)
+		waitingForBeat = false
+	}
 
 	$effect(() => {
-		clearTimeout(timerID)
-		timerID = schedule()
+		void changes
+		const current = track.current
+		const { startedAt } = track
+		const now = Date.now()
+
+		// A track re-check mustn't cancel a switch that's already due.
+		if (waitingForBeat) return
+
+		const at = current?.is_playing
+			? // None left in this song: the next song brings new ones.
+				nextCut(current.item.duration_ms, startedAt, lastChangeAt, now)
+			: Math.max(now, lastChangeAt + fallbackEveryMs)
+		if (at === undefined) return
+
+		const timerID = window.setTimeout(cutOnBeat, at - now)
 		return () => clearTimeout(timerID)
 	})
 
+	$effect(() => stopWaitingForBeat)
+
 	onNavigate(() => {
-		clearTimeout(timerID)
-		timerID = schedule()
+		stopWaitingForBeat()
+		lastChangeAt = Date.now()
+		changes += 1
 	})
 
 	// Load the code for both neighbouring routes in the background, so the

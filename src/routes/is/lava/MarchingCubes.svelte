@@ -19,12 +19,15 @@
 		resolution?: number
 		maxTriangles?: number
 		isolation?: number
-	} & Props<GpuMarchingCubes>
+		/** How far each ball's pull reaches; see GpuMarchingCubes.softness. */
+		softness?: number
+	} & Omit<Props<GpuMarchingCubes>, 'softness'>
 
 	let {
 		resolution = 96,
 		maxTriangles = 250_000,
 		isolation = 80,
+		softness = 0,
 		children,
 		ref = $bindable(),
 		...props
@@ -40,6 +43,7 @@
 
 	$effect(() => {
 		marchingCubes.isolation.value = isolation
+		marchingCubes.softness.value = softness
 	})
 
 	useTask(() => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { usePostProcessing } from '#lib/hooks/postprocessing.svelte.js'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		BoidsController,
@@ -12,7 +13,6 @@
 		Vector3,
 		Quaternion,
 		Color,
-		RenderPipeline,
 		MeshStandardNodeMaterial,
 		LineBasicNodeMaterial,
 		Fog,
@@ -166,15 +166,16 @@
 		// citrus
 		['#d7263d', '#f46036', '#f7a072', '#ffd166', '#fdf6b2'],
 	]
-	const palette = palettes[Math.floor(Math.random() * palettes.length)].map(
-		(hex) => new Color(hex)
+	const paletteColors = palettes.map((hexes) =>
+		hexes.map((hex) => new Color(hex))
 	)
+	const paletteIndex = Math.floor(Math.random() * palettes.length)
+	const palette = paletteColors[paletteIndex]
 	const white = new Color('white')
-	const baseColors = Array.from(order, (n) => {
+	/** Each bubble's spot along the palette, by its frequency plus jitter. */
+	const bubbleHues = Float32Array.from(order, (n) => {
 		const t = n / (obstacleEntityCount - 1) + (Math.random() - 0.5) * 0.06
-		const p = Math.min(Math.max(t, 0), 1) * (palette.length - 1)
-		const k = Math.min(Math.floor(p), palette.length - 2)
-		return palette[k].clone().lerp(palette[k + 1], p - k)
+		return Math.min(Math.max(t, 0), 1) * (palette.length - 1)
 	})
 
 	// Bubble glow: a soft floor so they always bloom a little, swelling with
@@ -182,19 +183,54 @@
 	const bloomIntensity = uniform(0.3)
 	let glow = 0
 
-	// Each boid picks a colour from the palette; speed sets its brightness.
-	const boidColors = Array.from({ length: flockEntityCount }, () => {
-		const p = Math.random() * (palette.length - 1)
-		const k = Math.min(Math.floor(p), palette.length - 2)
-		return palette[k].clone().lerp(palette[k + 1], p - k)
-	})
+	// Each boid sits at a fixed spot along the palette; speed sets its
+	// brightness. The palette itself drifts, for boids and bubbles alike:
+	// every `paletteCycle` seconds it starts a `paletteFade`-second blend
+	// into another one.
+	const paletteCycle = 25
+	const paletteFade = 10
+	const boidHues = Float32Array.from(
+		{ length: flockEntityCount },
+		() => Math.random() * (palette.length - 1)
+	)
+	let scenePaletteFrom = paletteIndex
+	let scenePaletteTo = paletteIndex
+	let paletteClock = 0
+	/** This frame's palette: `from` blended toward `to`. */
+	const scenePalette = palette.map((c) => c.clone())
+
+	/** Colour at `hue` (0 to palette length - 1) along this frame's palette. */
+	const samplePalette = (hue: number, target: Color) => {
+		const k = Math.min(Math.floor(hue), scenePalette.length - 2)
+		return target.copy(scenePalette[k]).lerp(scenePalette[k + 1], hue - k)
+	}
+
+	const updateBoidPalette = (delta: number) => {
+		paletteClock += delta
+		if (paletteClock >= paletteCycle) {
+			paletteClock -= paletteCycle
+			scenePaletteFrom = scenePaletteTo
+			do {
+				scenePaletteTo = Math.floor(Math.random() * palettes.length)
+			} while (scenePaletteTo === scenePaletteFrom)
+		}
+		const t = Math.min(1, paletteClock / paletteFade)
+		const mix = t * t * (3 - 2 * t)
+		const from = paletteColors[scenePaletteFrom]
+		const to = paletteColors[scenePaletteTo]
+		for (let k = 0; k < scenePalette.length; k += 1) {
+			scenePalette[k].copy(from[k]).lerp(to[k], mix)
+		}
+	}
+
 	/** Smoothed bank (roll) angle per boid, in radians. */
 	const banks = new Float32Array(flockEntityCount)
 	const maxBank = Math.PI / 3
 
-	// Fade distant boids and bubbles into the black, so the flock has depth.
+	// Fade distant boids and bubbles into the black, so the flock has depth
+	// and the far side of the world dissolves before its edge can be seen.
 	$effect(() => {
-		scene.fog = new Fog('#000', 300, 1800)
+		scene.fog = new Fog('#000', 200, 1300)
 		return () => (scene.fog = null)
 	})
 
@@ -272,13 +308,53 @@
 	/** Seconds until the camera picks a new flock to follow. */
 	let leadTimer = 20
 	let orbitAngle = Math.random() * Math.PI * 2
-	const cameraTarget = new Vector3()
 	const flockCenter = new Vector3()
+	/** Where the camera looks: a spring chasing the flock centre. */
+	const cameraTarget = new Vector3()
+	const cameraTargetVelocity = new Vector3()
+	/** Where the orbit wants the camera; the camera springs after it. */
+	const cameraGoal = new Vector3()
+	const cameraVelocity = new Vector3()
 	let cameraPrimed = false
+
+	/**
+	 * Critically damped spring, integrated implicitly so it is stable at any
+	 * frame time: eases in and out with no overshoot, so the camera never
+	 * starts or stops with a jolt. Higher omega settles faster (~4/omega s).
+	 */
+	const spring = (
+		value: Vector3,
+		velocity: Vector3,
+		target: Vector3,
+		omega: number,
+		dt: number
+	) => {
+		const f = 1 + 2 * dt * omega
+		const hoo = dt * omega * omega
+		const hhoo = dt * hoo
+		const detInv = 1 / (f + hhoo)
+		for (const k of ['x', 'y', 'z'] as const) {
+			const x = value[k]
+			const v = velocity[k]
+			value[k] = (f * x + dt * v + hhoo * target[k]) * detInv
+			velocity[k] = (v + hoo * (target[k] - x)) * detInv
+		}
+	}
+
+	/** Pulls a world-space point inside the ellipsoid at `maxR` of the world. */
+	const keepInside = (p: Vector3, maxR: number) => {
+		const r = Math.sqrt(
+			(p.x / (boundary[0] / 2)) ** 2 +
+				(p.y / (boundary[1] / 2)) ** 2 +
+				(p.z / (boundary[2] / 2)) ** 2
+		)
+		if (r > maxR) p.multiplyScalar(maxR / r)
+	}
 
 	useTask((delta) => {
 		const entities = boidsController.getFlockEntities()
 		const bankEase = 1 - Math.exp(-delta * 4)
+		updateBoidPalette(delta)
 
 		trailTimer += delta
 		const sampleTrail = trailTimer >= trailInterval
@@ -342,7 +418,7 @@
 			leftWingMesh.setMatrixAt(i, matrix)
 
 			// Cruising boids are dim, darting ones bright; bursts flash white.
-			color.copy(boidColors[i]).multiplyScalar(0.3 + fast * 1.2)
+			samplePalette(boidHues[i], color).multiplyScalar(0.3 + fast * 1.2)
 			color.lerp(white, Math.max(0, fast - 0.75) * 1.2)
 			for (const mesh of boidMeshes) mesh.setColorAt(i, color)
 
@@ -383,52 +459,73 @@
 		trailColors.needsUpdate = true
 
 		// --- Camera: centre on the lead boid's flock and orbit it ---
+		const lo = lead * 3
 		leadTimer -= delta
 		if (leadTimer <= 0) {
-			lead = Math.floor(Math.random() * flockEntityCount)
+			// Hand over to a boid in a nearby flock, so the swoop is a glide
+			// across, not a dash to the far side of the world.
+			let best = lead
+			for (let tries = 0; tries < 20; tries += 1) {
+				const c = Math.floor(Math.random() * flockEntityCount)
+				const o = c * 3
+				const dx = boidPositions[o] - boidPositions[lo]
+				const dy = boidPositions[o + 1] - boidPositions[lo + 1]
+				const dz = boidPositions[o + 2] - boidPositions[lo + 2]
+				const d2 = dx * dx + dy * dy + dz * dz
+				best = c
+				if (d2 > 300 * 300 && d2 < 900 * 900) break
+			}
+			lead = best
 			leadTimer = 20
 		}
-		const lo = lead * 3
-		const leadX = boidPositions[lo]
-		const leadY = boidPositions[lo + 1]
-		const leadZ = boidPositions[lo + 2]
+		const no = lead * 3
+		const leadX = boidPositions[no]
+		const leadY = boidPositions[no + 1]
+		const leadZ = boidPositions[no + 2]
+		// Weight neighbours by a smooth falloff instead of a hard cutoff, so
+		// boids drifting in and out of range don't make the centre jump.
 		const followRadius2 = 350 * 350
-		let count = 0
+		let weight = 0
 		flockCenter.set(0, 0, 0)
 		for (let i = 0; i < flockEntityCount; i += 1) {
 			const o = i * 3
 			const dx = boidPositions[o] - leadX
 			const dy = boidPositions[o + 1] - leadY
 			const dz = boidPositions[o + 2] - leadZ
-			if (dx * dx + dy * dy + dz * dz < followRadius2) {
-				flockCenter.x += boidPositions[o]
-				flockCenter.y += boidPositions[o + 1]
-				flockCenter.z += boidPositions[o + 2]
-				count += 1
+			const d2 = dx * dx + dy * dy + dz * dz
+			if (d2 < followRadius2) {
+				const w = (1 - d2 / followRadius2) ** 2
+				flockCenter.x += boidPositions[o] * w
+				flockCenter.y += boidPositions[o + 1] * w
+				flockCenter.z += boidPositions[o + 2] * w
+				weight += w
 			}
 		}
 		// Into world space (the meshes are offset to centre the box).
 		flockCenter
-			.divideScalar(Math.max(1, count))
+			.divideScalar(Math.max(1e-6, weight))
 			.sub(position.set(boundary[0] / 2, boundary[1] / 2, boundary[2] / 2))
 
-		// Glide, so switching flocks is a slow swoop rather than a cut.
-		if (!cameraPrimed) {
-			cameraTarget.copy(flockCenter)
-			cameraPrimed = true
-		} else {
-			cameraTarget.lerp(flockCenter, 1 - Math.exp(-delta * 0.6))
-		}
+		orbitAngle += delta * 0.1
+		const radius = 420
+		if (!cameraPrimed) cameraTarget.copy(flockCenter)
+		spring(cameraTarget, cameraTargetVelocity, flockCenter, 1.2, delta)
+
+		cameraGoal.set(
+			cameraTarget.x + Math.cos(orbitAngle) * radius,
+			cameraTarget.y + 80 + Math.sin(orbitAngle * 0.6) * 120,
+			cameraTarget.z + Math.sin(orbitAngle) * radius
+		)
+		// Keep the camera inside the cloud: from out past the world's edge it
+		// would look back at the whole flock and see the shape it's held in.
+		// The spring below smooths over the bend this puts in the orbit.
+		keepInside(cameraGoal, 0.7)
 
 		if (cameraRef) {
-			orbitAngle += delta * 0.1
-			const radius = 420
-			cameraRef.position.set(
-				cameraTarget.x + Math.cos(orbitAngle) * radius,
-				cameraTarget.y + 80 + Math.sin(orbitAngle * 0.6) * 120,
-				cameraTarget.z + Math.sin(orbitAngle) * radius
-			)
+			if (!cameraPrimed) cameraRef.position.copy(cameraGoal)
+			spring(cameraRef.position, cameraVelocity, cameraGoal, 1.6, delta)
 			cameraRef.lookAt(cameraTarget)
+			cameraPrimed = true
 		}
 
 		const obstacles = boidsController.getObstacleEntities()
@@ -458,7 +555,7 @@
 
 			// Quiet bubbles sink dim, busy ones glow their colour, and only the
 			// loudest lift toward white.
-			color.copy(baseColors[i]).multiplyScalar(0.15 + pulse * 1.1)
+			samplePalette(bubbleHues[i], color).multiplyScalar(0.15 + pulse * 1.1)
 			color.lerp(white, Math.max(0, pulse - 0.7) * 0.6)
 			obstacleMesh.setColorAt(i, color)
 		}
@@ -500,29 +597,19 @@
 		}
 	})
 
-	const { scene, camera, renderer, autoRender, renderStage, size } =
-		useThrelte()
+	const { scene } = useThrelte()
 
-	// Disable the default render task synchronously, before the first frame.
-	// If the scene is ever rendered directly (outside the MRT scene pass), the
-	// materials' bloomIntensity-only mrtNode produces an empty WGSL OutputType.
-	autoRender.set(false)
-	$effect(() => () => autoRender.set(true))
-
-	const postProcessing = new RenderPipeline(renderer)
-
-	$effect(() => {
-		postProcessing.renderer.setSize($size.width, $size.height)
-	})
-
-	$effect(() => {
-		const scenePass = pass(scene, $camera)
+	usePostProcessing(({ scene, camera }) => {
+		const scenePass = pass(scene, camera)
 		scenePass.setMRT(
 			mrt({
 				output,
 				emissive,
 			})
 		)
+		// These materials only write bloomIntensity to the MRT, so they must
+		// only ever be drawn by this pass: a plain render of them produces an
+		// empty WGSL OutputType.
 		sphereMaterial.mrtNode = mrt({
 			bloomIntensity,
 		})
@@ -541,15 +628,11 @@
 			.toInspector('Bloom Intensity')
 		const bloomPass = bloom(outputPass.mul(bloomIntensityPass))
 
-		postProcessing.outputNode = outputPass.add(bloomPass)
+		return {
+			output: outputPass.add(bloomPass),
+			dispose: [scenePass, bloomPass],
+		}
 	})
-
-	useTask(
-		() => {
-			postProcessing.render()
-		},
-		{ stage: renderStage }
-	)
 </script>
 
 <T.PerspectiveCamera

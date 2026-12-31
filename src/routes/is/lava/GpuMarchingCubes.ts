@@ -21,11 +21,12 @@ import {
 	instanceIndex,
 	int,
 	max,
+	min,
 	mix,
 	normalize,
 	select,
 	sqrt,
-	step,
+	smoothstep,
 	storage,
 	uint,
 	uniform,
@@ -112,6 +113,14 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 	readonly maxVertices: number
 
 	readonly isolation = uniform(80)
+	/**
+	 * Softens every ball's field: strength / (d² + softness). Higher values
+	 * reach further for the same size, so neighbouring balls stretch toward
+	 * each other and merge sooner. 0 is three's classic metaball field.
+	 */
+	readonly softness = uniform(0)
+	/** How far in from the grid's side walls balls fade out, in 0..1 grid units. */
+	readonly wallFade = uniform(0.12)
 	readonly planeStrength = uniform(0)
 	readonly planeSubtract = uniform(12)
 	readonly planeAxis = uniform(1, 'int')
@@ -196,7 +205,14 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 		// The mesh lives in -1..1 local space.
 		this.geometry.boundingSphere = new Sphere(new Vector3(), Math.sqrt(3))
 
-		this.#disposables.push(this.geometry)
+		this.#disposables.push(
+			this.geometry,
+			fieldAttribute,
+			triTableAttribute,
+			triCountAttribute,
+			edgeAttribute,
+			counterAttribute
+		)
 
 		// --- nodes -------------------------------------------------------------
 
@@ -247,6 +263,18 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 				const color = vec3(0).toVar()
 				const weight = float(0).toVar()
 
+				// Balls fade out toward the grid's side walls (the two axes along
+				// the plane), so a ball's pull and colour never reach a wall and
+				// get cut off there in a straight line. The plane then always
+				// meets the walls flat and plain, the same as the floor beyond.
+				const sideA = select(this.planeAxis.equal(0), p.y, p.x)
+				const sideB = select(this.planeAxis.equal(2), p.y, p.z)
+				const toWall = min(
+					min(sideA, float(1).sub(sideA)),
+					min(sideB, float(1).sub(sideB))
+				)
+				const wallFade = smoothstep(0, this.wallFade, toWall)
+
 				// Balls leave a 1-voxel apron at zero so gradients stay in bounds.
 				const inner = x
 					.greaterThanEqual(1)
@@ -272,10 +300,16 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 
 							const d = p.sub(a.xyz)
 							const d2 = dot(d, d)
-							const radiusSq = strength.div(subtract)
+							// Where the field falls to zero.
+							const radiusSq = strength.div(subtract).sub(this.softness)
 
 							If(d2.lessThan(radiusSq.sub(0.000001)), () => {
-								value.addAssign(strength.div(d2.add(0.000001)).sub(subtract))
+								value.addAssign(
+									strength
+										.div(d2.add(this.softness).add(0.000001))
+										.sub(subtract)
+										.mul(wallFade)
+								)
 
 								// quintic fade, as in three's MarchingCubes
 								const r = sqrt(d2).div(sqrt(radiusSq))
@@ -285,8 +319,8 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 										.mul(r)
 										.mul(r.mul(r.mul(6).sub(15)).add(10))
 								)
-								color.addAssign(b.xyz.mul(fade))
-								weight.addAssign(fade)
+								color.addAssign(b.xyz.mul(fade).mul(wallFade))
+								weight.addAssign(fade.mul(wallFade))
 							})
 						}
 					)
@@ -304,8 +338,11 @@ export class GpuMarchingCubes extends Mesh<BufferGeometry, Material> {
 						.sub(this.planeSubtract)
 					value.addAssign(max(v, 0))
 
-					// Colour the plane where it exists so it can match the floor.
-					const planeWeight = step(0, v)
+					// Colour the plane so it can match the floor. The colour fades in
+					// from where the plane's field begins up to its surface, so a
+					// ball melting into it shades into the floor colour gradually,
+					// with no line where the plane's colour starts.
+					const planeWeight = smoothstep(0, this.isolation, v)
 					color.addAssign(this.planeColor.mul(planeWeight))
 					weight.addAssign(planeWeight)
 				})

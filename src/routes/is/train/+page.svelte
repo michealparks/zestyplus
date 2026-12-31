@@ -1,6 +1,10 @@
 <script lang="ts">
+	import {
+		usePostProcessing,
+		usePostProcessingOptions,
+	} from '#lib/hooks/postprocessing.svelte.js'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
-	import { useDraco, useGltf, useSuspense, Float } from '@threlte/extras/webgpu'
+	import { useDraco, useGltf, useSuspense } from '@threlte/extras/webgpu'
 	import {
 		Group,
 		Fog,
@@ -10,7 +14,7 @@
 		Matrix4,
 		Quaternion,
 		Vector3,
-		RenderPipeline,
+		NoToneMapping,
 	} from 'three/webgpu'
 	import {
 		emissive,
@@ -26,6 +30,7 @@
 	import { RectAreaLightHelper } from 'three/addons/helpers/RectAreaLightHelper.js'
 	import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js'
 	import { useAnalyser } from '#lib'
+	import CameraRig from './CameraRig.svelte'
 	import Stars from './stars.svelte'
 	import {
 		addTrackside,
@@ -40,27 +45,30 @@
 		moonPosition,
 		trackLength,
 	} from './materials'
+	import { paletteDither } from './palette'
 
 	RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init())
 
 	let debug = false
 
 	const analyser = useAnalyser()
-	const { scene, camera, renderer, autoRender, renderStage } = useThrelte()
+	const { scene, toneMapping } = useThrelte()
 
-	// Render through a pipeline that adds bloom to the glowing windows and
-	// contact shadows where things meet, instead of the default render.
-	autoRender.set(false)
-	$effect(() => () => autoRender.set(true))
-
-	const pipeline = new RenderPipeline(renderer)
-	$effect(() => () => pipeline.dispose())
+	// The palette pass does its own tone mapping, and its flat colours don't
+	// want grain on top.
+	$effect(() => {
+		const previous = toneMapping.current
+		toneMapping.set(NoToneMapping)
+		return () => toneMapping.set(previous)
+	})
+	usePostProcessingOptions({ grain: 0 })
 
 	/** How dark the contact shadows get, from 0 (none) to 1. */
 	const occlusionStrength = 0.8
 
-	$effect(() => {
-		const scenePass = pass(scene, $camera)
+	// Bloom on the glowing windows, and contact shadows where things meet.
+	usePostProcessing(({ scene, camera }) => {
+		const scenePass = pass(scene, camera)
 		scenePass.setMRT(mrt({ output, emissive, normal: normalView }))
 
 		const sceneColor = scenePass.getTextureNode('output')
@@ -69,27 +77,22 @@
 		const aoPass = ao(
 			scenePass.getTextureNode('depth'),
 			scenePass.getTextureNode('normal'),
-			$camera
+			camera
 		)
 		aoPass.resolutionScale = 0.5
 		aoPass.radius.value = 0.5
 		const occlusion = aoPass.getTextureNode().r
 
-		const bloomPass = bloom(glow, 1.2, 0.5, 0)
+		// Tight, so the warm colours stay near the windows.
+		const bloomPass = bloom(glow, 0.9, 0.25, 0)
 
-		pipeline.outputNode = sceneColor
-			.mul(mix(1, occlusion, occlusionStrength))
-			.add(bloomPass)
-		pipeline.needsUpdate = true
-
-		return () => {
-			aoPass.dispose()
-			bloomPass.dispose()
-			scenePass.dispose()
+		return {
+			output: paletteDither(
+				sceneColor.mul(mix(1, occlusion, occlusionStrength)).add(bloomPass)
+			),
+			dispose: [aoPass, bloomPass, scenePass],
 		}
 	})
-
-	useTask(() => pipeline.render(), { stage: renderStage })
 
 	const fogFar = 150
 	/**
@@ -111,12 +114,23 @@
 	const trainBody = new Group()
 	const spotLightTarget = new Group()
 	const directionalLightTarget = new Group()
+	/**
+	 * Carries the moon, whose shadows only reach so far, along the train to
+	 * wherever the camera is looking.
+	 */
+	const moonFocus = new Group()
 
 	const suspend = useSuspense()
 	const dracoLoader = useDraco('/draco/')
-	const trainHeadGLTF = suspend(useGltf('/glb/HighSpeed_Front.glb', { dracoLoader }))
-	const trainCarGLTF = suspend(useGltf('/glb/HighSpeed_Wagon.glb', { dracoLoader }))
-	const trackGLTF = suspend(useGltf('/glb/RailwayTrack_Straight.glb', { dracoLoader }))
+	const trainHeadGLTF = suspend(
+		useGltf('/glb/HighSpeed_Front.glb', { dracoLoader })
+	)
+	const trainCarGLTF = suspend(
+		useGltf('/glb/HighSpeed_Wagon.glb', { dracoLoader })
+	)
+	const trackGLTF = suspend(
+		useGltf('/glb/RailwayTrack_Straight.glb', { dracoLoader })
+	)
 	const tree1GLTF = suspend(useGltf('/glb/Tree_1.glb', { dracoLoader }))
 
 	const trainHead = $derived($trainHeadGLTF?.scene)
@@ -293,9 +307,11 @@
 		}
 	})
 
-	const bufferSpace = 10
-	/** How far ahead of the train the track is laid. */
-	const trackLookahead = 40
+	/**
+	 * How far ahead of the train the track and trees are laid: far enough that
+	 * the fog hides them appearing.
+	 */
+	const lookahead = 130
 	const trainSpeed = 50
 
 	let elapsed = 0
@@ -320,7 +336,7 @@
 
 		const { x } = trainRoot.position
 
-		if (x < currentPosition + trackLookahead) {
+		while (x < currentPosition + lookahead) {
 			currentIndex -= 1
 			currentPosition -= trackLength
 
@@ -337,7 +353,7 @@
 
 		const { x } = trainRoot.position
 
-		if (x < treeCurrentPosition + bufferSpace) {
+		while (x < treeCurrentPosition + lookahead) {
 			treeCurrentIndex -= 1
 			treeCurrentPosition -= 18
 
@@ -406,8 +422,17 @@
 	const windowHeight = 0.4
 
 	/** The wires run from ahead of the train to past its tail. */
-	const wireStart = -trackLookahead
+	const wireStart = -lookahead
 	const wireLength = 280
+	const wires = [
+		{ y: contactWireHeight, radius: 0.012 },
+		{ y: messengerWireHeight, radius: 0.016 },
+	].map(({ y, radius }) => ({ y, mesh: createWire(radius, wireLength) }))
+	// The wires share one module-level material, kept for the next visit;
+	// only their geometry is per visit.
+	$effect(() => () => {
+		for (const wire of wires) wire.mesh.geometry.dispose()
+	})
 </script>
 
 <T is={trainRoot}>
@@ -422,9 +447,9 @@
 	<Stars />
 
 	<!-- Overhead wires. They move with the train, but look the same anywhere. -->
-	{#each [{ y: contactWireHeight, radius: 0.012 }, { y: messengerWireHeight, radius: 0.016 }] as wire (wire.y)}
+	{#each wires as wire (wire.y)}
 		<T
-			is={createWire(wire.radius, wireLength)}
+			is={wire.mesh}
 			position={[wireStart + wireLength / 2, wire.y, 0]}
 		/>
 	{/each}
@@ -457,46 +482,48 @@
 	<!-- Low fill and a soft moon, so the windows do most of the lighting. -->
 	<T.AmbientLight intensity={0.08} />
 
-	<T
-		is={directionalLightTarget}
-		position={[0, 1, 0]}
-	/>
-	<T.DirectionalLight
-		intensity={0.6}
-		castShadow
-		color="#C8D2F0"
-		position={moonPosition.toArray()}
-		shadow.camera.left={-50}
-		shadow.camera.right={50}
-		shadow.camera.top={50}
-		shadow.camera.bottom={-50}
-		shadow.mapSize.width={4096}
-		shadow.mapSize.height={4096}
-		shadow.bias={-0.0005}
-		shadow.normalBias={0.03}
-		target={directionalLightTarget}
-	>
-		{#snippet children({ ref })}
-			{#if debug}
-				<T.DirectionalLightHelper
-					attach={scene}
-					args={[ref]}
-					oncreate={(helper) => {
-						let id = requestAnimationFrame(function frame() {
-							id = requestAnimationFrame(frame)
-							helper.update()
-						})
-						return () => cancelAnimationFrame(id)
-					}}
-				/>
+	<T is={moonFocus}>
+		<T
+			is={directionalLightTarget}
+			position={[0, 1, 0]}
+		/>
+		<T.DirectionalLight
+			intensity={0.6}
+			castShadow
+			color="#C8D2F0"
+			position={moonPosition.toArray()}
+			shadow.camera.left={-50}
+			shadow.camera.right={50}
+			shadow.camera.top={50}
+			shadow.camera.bottom={-50}
+			shadow.mapSize.width={4096}
+			shadow.mapSize.height={4096}
+			shadow.bias={-0.0005}
+			shadow.normalBias={0.03}
+			target={directionalLightTarget}
+		>
+			{#snippet children({ ref })}
+				{#if debug}
+					<T.DirectionalLightHelper
+						attach={scene}
+						args={[ref]}
+						oncreate={(helper) => {
+							let id = requestAnimationFrame(function frame() {
+								id = requestAnimationFrame(frame)
+								helper.update()
+							})
+							return () => cancelAnimationFrame(id)
+						}}
+					/>
 
-				<T.CameraHelper
-					attach={scene}
-					args={[ref.shadow.camera]}
-				/>
-			{/if}
-		{/snippet}
-	</T.DirectionalLight>
+					<T.CameraHelper
+						attach={scene}
+						args={[ref.shadow.camera]}
+					/>
+				{/if}
+			{/snippet}
+		</T.DirectionalLight>
+	</T>
 
 	<T
 		is={spotLightTarget}
@@ -530,21 +557,11 @@
 		{/snippet}
 	</T.SpotLight>
 
-	<Float
-		floatIntensity={3}
-		speed={2}
-		rotationIntensity={0.3}
-		rotationSpeed={2}
-	>
-		<T.PerspectiveCamera
-			makeDefault
-			far={cameraFar}
-			position={[-15, 5, 15]}
-			oncreate={(ref) => {
-				ref.lookAt(0, 0, 0)
-			}}
-		></T.PerspectiveCamera>
-	</Float>
+	<CameraRig
+		far={cameraFar}
+		trainLength={numCars * carSpacing + carWindow.max}
+		focus={moonFocus}
+	/>
 
 	<T
 		is={trainBody}

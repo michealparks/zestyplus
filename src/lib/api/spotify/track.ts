@@ -1,9 +1,7 @@
-import { fetchAuthCode } from './auth.svelte'
-import { token } from './token'
+import { spotifyFetch } from './auth.svelte'
 
 const statuses = {
 	NO_TRACK_PLAYING: 204,
-	NOT_AUTHORIZED: 401,
 } as const
 
 export interface TrackInfo {
@@ -37,6 +35,7 @@ export interface TrackInfo {
 		external_urls: { spotify: string }
 	}
 	progress_ms: number
+	is_playing: boolean
 }
 
 export const fetchCurrentlyPlayingTrack = async (): Promise<
@@ -45,20 +44,8 @@ export const fetchCurrentlyPlayingTrack = async (): Promise<
 	const url = 'https://api.spotify.com/v1/me/player/currently-playing'
 
 	try {
-		const response = await fetch(url, {
-			headers: {
-				Authorization: `Bearer ${token.access}`,
-				'Content-Type': 'application/json',
-			},
-		})
-
-		if (response.status === statuses.NOT_AUTHORIZED) {
-			const { state } = await fetchAuthCode()
-
-			if (state === 'logged-in') {
-				return fetchCurrentlyPlayingTrack()
-			}
-		}
+		// Refreshes the token itself if it has expired.
+		const response = await spotifyFetch(url)
 
 		if (response.status === statuses.NO_TRACK_PLAYING) {
 			console.log('No track is currently playing.')

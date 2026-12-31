@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { disposeOnUnmount } from '#lib/hooks/disposeOnUnmount.svelte.js'
 	import { useAnalyser } from '#lib'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
@@ -133,6 +134,9 @@
 		rows.push({ group, line, material, fill, fillPositions })
 	}
 
+	// Each row's line and fill are built in code, out of Threlte's reach.
+	disposeOnUnmount(...rows.map((row) => row.group))
+
 	/** Mirrors the spectrum around the centre so bass pumps the middle. */
 	const frequencyAt = (x: number, side: number) => {
 		const u = Math.min(1, Math.abs(x) / activeHalfWidth)
@@ -152,7 +156,26 @@
 
 	let rowSeed = 0
 
-	const writeRow = (row: Row) => {
+	/**
+	 * A made-up pulse profile for the rows that fill the screen on load: a
+	 * handful of narrow spikes clustered near the middle, varying per row,
+	 * so the page opens on a full stack like the album cover.
+	 */
+	const coverLevel = (x: number, seed: number) => {
+		let level = 0
+		const bumps = 3 + Math.floor(hash(seed * 1.7) * 3)
+		for (let b = 0; b < bumps; b += 1) {
+			const k = seed * 5.3 + b * 11.1
+			const centre = (hash(k) - 0.5) * 0.55
+			const width = 0.025 + hash(k + 1) * 0.06
+			const height = 0.15 + hash(k + 2) * 0.3
+			const d = (x - centre) / width
+			level += height * Math.exp(-d * d)
+		}
+		return Math.min(0.5, level)
+	}
+
+	const writeRow = (row: Row, cover = false) => {
 		rowSeed += 1
 		const seed = rowSeed * 0.37
 		const positions = row.fillPositions.array as Float32Array
@@ -165,7 +188,12 @@
 			// Jagged, row-to-row varying structure so peaks look organic
 			// rather than a straight plot of the spectrum.
 			const n = fbm(x * 9 + seed * 3.1 + (x < 0 ? 0 : 100))
-			const level = env > 0 ? analyser.sampleHz(frequencyAt(x, x), false) : 0
+			const level =
+				env <= 0
+					? 0
+					: cover
+						? coverLevel(x, rowSeed)
+						: analyser.sampleHz(frequencyAt(x, x), false)
 
 			// A little idle texture so silence still looks like the cover.
 			const idle = env * (0.06 + 0.12 * n)
@@ -174,7 +202,7 @@
 			const jitter =
 				(hash(i * 13.37 + rowSeed * 7.1) - 0.5) *
 				(0.012 + 0.05 * env) *
-				(0.5 + energy)
+				(0.5 + (cover ? 0.5 : energy))
 
 			const y = (idle + audio) * peakHeight + jitter * peakHeight
 
@@ -201,6 +229,12 @@
 	/** Rows from newest (front, bottom) to oldest (back, top). */
 	const order = [...rows]
 	let elapsed = 0
+
+	// Open on a full stack, oldest (top) first, so live rows push in from
+	// the bottom and gradually replace it.
+	for (let age = count - 1; age >= 0; age -= 1) {
+		writeRow(order[age], true)
+	}
 
 	// Centre the stack, allowing for the peaks that usually rise above the
 	// top row so the plot looks centred while music plays.

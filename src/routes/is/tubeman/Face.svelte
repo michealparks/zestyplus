@@ -57,7 +57,11 @@
 			position={[eyeX * dir, eyeY, eyeZ]}
 			rotation.y={dir * Math.asin(eyeX / radius)}
 		>
-			<T.Mesh scale={[1, 1.35, 0.45]}>
+			<T.Mesh
+				castShadow
+				receiveShadow
+				scale={[1, 1.35, 0.45]}
+			>
 				<T.SphereGeometry args={[radius * 0.38, 20, 14]} />
 				<T.MeshStandardMaterial
 					color="white"
@@ -65,6 +69,8 @@
 				/>
 			</T.Mesh>
 			<T.Mesh
+				castShadow
+				receiveShadow
 				position={[-dir * radius * 0.05, radius * 0.1, radius * 0.14]}
 				scale={[1, 1.2, 0.5]}
 			>
@@ -80,6 +86,8 @@
 	<!-- A wide, open grin: the lower half of a flattened ball, set into the
 	     tube so only its curved front shows. -->
 	<T.Mesh
+		castShadow
+		receiveShadow
 		position={[0, -radius * 0.35, radius * 0.8]}
 		scale={[1, 0.75, 0.5]}
 	>

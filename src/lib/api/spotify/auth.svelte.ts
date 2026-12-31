@@ -9,24 +9,6 @@ import {
 } from './env'
 import { token, type Token } from './token'
 
-interface LoggedInState {
-	state: 'logged-in'
-	userData: unknown
-}
-
-interface LoggedOutState {
-	state: 'logged-out'
-}
-
-interface ErrorState {
-	state: 'error'
-}
-
-const sleep = async (ms: number) =>
-	new Promise((resolve) => {
-		setTimeout(resolve, ms)
-	})
-
 const sha256 = async (plain: string) => {
 	const encoder = new TextEncoder()
 	const data = encoder.encode(plain)
@@ -76,80 +58,175 @@ const redirectToSpotifyAuthorize = async () => {
 	window.location.href = authUrl.toString()
 }
 
-// Soptify API Calls
-export const getToken = async (code: string) => {
+type AuthState = 'pending' | 'logged-in' | 'logged-out' | 'error'
+
+let authState = $state<AuthState>('pending')
+
+const signOut = () => {
+	token.clear()
+	authState = 'logged-out'
+}
+
+/** Exchanges the code from Spotify's redirect for tokens. */
+const getToken = async (code: string): Promise<boolean> => {
 	const code_verifier = localStorage.getItem('code_verifier')
 
-	const response = await fetch(tokenEndpoint, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			client_id: clientId,
-			grant_type: 'authorization_code',
-			code: code,
-			redirect_uri: redirectUrl ?? '',
-			code_verifier: code_verifier ?? '',
-		}),
-	})
-
-	const token = await response.json()
-
-	return token
+	try {
+		const response = await fetch(tokenEndpoint, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				client_id: clientId,
+				grant_type: 'authorization_code',
+				code: code,
+				redirect_uri: redirectUrl ?? '',
+				code_verifier: code_verifier ?? '',
+			}),
+		})
+		if (!response.ok) return false
+		token.save(await response.json())
+		return true
+	} catch {
+		return false
+	}
 }
 
-const refreshToken = async () => {
-	const response = await fetch(tokenEndpoint, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			client_id: clientId,
-			grant_type: 'refresh_token',
-			refresh_token: token.refresh ?? '',
-		}),
-	})
+/**
+ * `ok`: there's a fresh access token. `invalid`: Spotify rejected the refresh
+ * token, so the user has to connect again. `unreachable`: try again later.
+ */
+type RefreshResult = 'ok' | 'invalid' | 'unreachable'
 
-	const nextToken = await response.json()
+/** Refresh this long before the access token expires. */
+const refreshAheadMs = 5 * 60 * 1000
+/** After a failed refresh, try again this often. */
+const refreshRetryMs = 30 * 1000
 
-	if (nextToken.error) {
-		return true
+const expiresWithin = (ms: number) =>
+	token.expiresAt === 0 || token.expiresAt - Date.now() < ms
+
+let refreshing: Promise<RefreshResult> | undefined
+
+const runRefresh = async (stale: string): Promise<RefreshResult> => {
+	// Another tab may have refreshed while this one waited for the lock.
+	if (token.access !== stale && !expiresWithin(refreshAheadMs)) return 'ok'
+
+	const refresh = token.refresh
+	if (!refresh) return 'invalid'
+
+	let response: Response
+	try {
+		response = await fetch(tokenEndpoint, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				client_id: clientId,
+				grant_type: 'refresh_token',
+				refresh_token: refresh,
+			}),
+		})
+	} catch {
+		return 'unreachable'
 	}
 
-	token.save(nextToken)
+	if (response.ok) {
+		try {
+			token.save(await response.json())
+			return 'ok'
+		} catch {
+			return 'unreachable'
+		}
+	}
+
+	// 400 is a revoked or already-used refresh token; anything else (rate
+	// limits, outages) may pass.
+	return response.status === 400 ? 'invalid' : 'unreachable'
 }
 
-const getUserData = async () => {
-	const response = await fetch('https://api.spotify.com/v1/me', {
-		headers: { Authorization: `Bearer ${token.access}` },
+/**
+ * Gets a new access token. Only one refresh runs at a time, across every open
+ * tab: Spotify replaces the refresh token each time, so a second refresh with
+ * the old one would be rejected and sign the user out.
+ */
+const refreshAccessToken = (): Promise<RefreshResult> => {
+	if (refreshing) return refreshing
+
+	const stale = token.access
+	const run = () => runRefresh(stale)
+	const pending = navigator.locks
+		? navigator.locks.request('spotify-token-refresh', run)
+		: run()
+
+	refreshing = pending
+		.then((result) => {
+			if (result === 'invalid') signOut()
+			else scheduleRefresh(result === 'ok' ? undefined : refreshRetryMs)
+			return result
+		})
+		.finally(() => {
+			refreshing = undefined
+		})
+	return refreshing
+}
+
+let refreshTimer = 0
+
+/** Refreshes ahead of expiry, or after `inMs` if given. */
+const scheduleRefresh = (inMs?: number) => {
+	clearTimeout(refreshTimer)
+	if (!token.refresh) return
+	const wait =
+		inMs ?? Math.max(0, token.expiresAt - refreshAheadMs - Date.now())
+	refreshTimer = window.setTimeout(() => void refreshAccessToken(), wait)
+}
+
+/**
+ * Fetches from the Spotify API with the current access token, refreshing it
+ * first if it's about to expire, and once more if Spotify still says it has.
+ */
+export const spotifyFetch = async (url: string, init: RequestInit = {}) => {
+	if (expiresWithin(60 * 1000)) await refreshAccessToken()
+
+	const send = () =>
+		fetch(url, {
+			...init,
+			headers: {
+				...init.headers,
+				Authorization: `Bearer ${token.access}`,
+			},
+		})
+
+	const response = await send()
+	if (response.status !== 401) return response
+
+	const result = await refreshAccessToken()
+	return result === 'ok' ? send() : response
+}
+
+const sleep = async (ms: number) =>
+	new Promise((resolve) => {
+		setTimeout(resolve, ms)
 	})
 
-	return response.json()
-}
-
-const MAX_REFRESH_RETRIES = 3
-
-export const fetchAuthCode = async (
-	retries = 0
-): Promise<LoggedInState | LoggedOutState | ErrorState> => {
-	// On page load, try to fetch auth code from current browser search URL
+/**
+ * Finishes a sign-in redirect if there is one, then checks the saved session
+ * works. While Spotify can't be reached it keeps trying rather than giving up,
+ * so a brief outage (or a laptop waking up offline) doesn't sign anyone out.
+ */
+const startSession = async (): Promise<AuthState> => {
 	const args = new URLSearchParams(window.location.search)
 	const code = args.get('code')
 
-	// If we find a code, we're in a callback, do a token exchange
 	if (code) {
-		const nextToken = await getToken(code)
-
-		if (nextToken.error) {
-			return { state: 'logged-out' } as const
-		}
-
-		token.save(nextToken)
+		const ok = await getToken(code)
 
 		// Remove code from URL so we can refresh correctly.
 		const url = new URL(window.location.href)
 		url.searchParams.delete('code')
-
 		const updatedUrl = url.search ? url.href : url.href.replace('?', '')
 		window.history.replaceState({}, document.title, updatedUrl)
+
+		if (!ok) return 'logged-out'
 
 		const returnPath = sessionStorage.getItem(RETURN_PATH_KEY)
 		sessionStorage.removeItem(RETURN_PATH_KEY)
@@ -160,31 +237,22 @@ export const fetchAuthCode = async (
 		}
 	}
 
-	// If we have a token, we're logged in
-	if (token.access) {
-		const userData = await getUserData()
+	for (let attempt = 0; ; attempt += 1) {
+		if (!token.access && !token.refresh) return 'logged-out'
 
-		// Handle expired
-		if (userData.error?.status === 401) {
-			if (retries >= MAX_REFRESH_RETRIES) {
-				return { state: 'error' } as const
-			}
-
-			const error = await refreshToken()
-
-			if (error) {
-				return { state: 'logged-out' } as const
-			}
-
-			await sleep(2000)
-			return fetchAuthCode(retries + 1)
+		try {
+			const response = await spotifyFetch('https://api.spotify.com/v1/me')
+			if (response.ok) return 'logged-in'
+			// Signed out by a rejected refresh token.
+			if (authState === 'logged-out') return 'logged-out'
+			// This account isn't allowed to use the app; retrying won't help.
+			if (response.status === 403) return 'error'
+		} catch {
+			// Offline: wait and try again.
 		}
 
-		return { state: 'logged-in', userData } as const
+		await sleep(Math.min(30_000, 2000 * 2 ** attempt))
 	}
-
-	// Otherwise we're not logged in
-	return { state: 'logged-out' } as const
 }
 
 // Click handlers
@@ -193,10 +261,7 @@ export const login = () => {
 }
 
 export const logout = async () => {
-	localStorage.removeItem('access_token')
-	localStorage.removeItem('refresh_token')
-	localStorage.removeItem('expires_in')
-	localStorage.removeItem('expires')
+	token.clear()
 	localStorage.removeItem('code_verifier')
 	window.location.href = redirectUrl
 }
@@ -207,16 +272,37 @@ interface Context {
 	token: Token
 	login: () => Promise<void>
 	logout: () => Promise<void>
-	authState: 'pending' | 'logged-in' | 'logged-out' | 'error'
+	authState: AuthState
 }
 
 export const provideSpotify = () => {
-	let authState = $state<Context['authState']>('pending')
-
 	$effect(() => {
-		fetchAuthCode().then(({ state }) => {
+		let cancelled = false
+		startSession().then((state) => {
+			if (cancelled) return
 			authState = state
+			if (state === 'logged-in') scheduleRefresh()
 		})
+
+		// Timers stall while a laptop sleeps or a tab is hidden, so check
+		// again whenever the page comes back.
+		const check = () => {
+			if (authState !== 'logged-in') return
+			if (expiresWithin(refreshAheadMs)) void refreshAccessToken()
+			else scheduleRefresh()
+		}
+		const onVisibility = () => {
+			if (document.visibilityState === 'visible') check()
+		}
+		document.addEventListener('visibilitychange', onVisibility)
+		window.addEventListener('online', check)
+
+		return () => {
+			cancelled = true
+			clearTimeout(refreshTimer)
+			document.removeEventListener('visibilitychange', onVisibility)
+			window.removeEventListener('online', check)
+		}
 	})
 
 	const context: Context = {

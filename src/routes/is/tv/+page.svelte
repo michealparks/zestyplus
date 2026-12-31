@@ -200,7 +200,17 @@
 	let play = 0
 	let bass = 0
 
+	// Neither the TVs nor the lights move, so their shadows are drawn while the
+	// scene settles in and then kept: redrawing them was most of the GPU's work.
+	const shadowSettle = 2
+	let shadowAge = 0
+
 	useTask((delta) => {
+		if (tvs) shadowAge += delta
+		for (const light of [key, glow]) {
+			if (light) light.shadow.autoUpdate = shadowAge < shadowSettle
+		}
+
 		time += delta
 
 		// Smoothed loudness sets how bright the static burns.

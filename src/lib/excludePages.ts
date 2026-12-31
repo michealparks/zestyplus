@@ -1,1 +1,3 @@
-export default ['tubeman']
+const excludePages: string[] = []
+
+export default excludePages

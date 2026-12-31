@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { disposeOnUnmount } from '#lib/hooks/disposeOnUnmount.svelte.js'
+	import { usePostProcessing } from '#lib/hooks/postprocessing.svelte.js'
 	import { useAnalyser } from '#lib'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
@@ -18,7 +20,6 @@
 		VolumeNodeMaterial,
 		BoxGeometry,
 		Layers,
-		RenderPipeline,
 		Quaternion,
 		Vector3,
 		Sprite,
@@ -55,12 +56,7 @@
 	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 	import type Node from 'three/src/nodes/core/Node.js'
 
-	const { camera, scene, renderer, autoRender, renderStage, size } =
-		useThrelte()
-
-	// The pipeline below renders the scene, so skip Threlte's own render.
-	autoRender.set(false)
-	$effect(() => () => autoRender.set(true))
+	const { camera } = useThrelte()
 
 	const analyser = useAnalyser()
 
@@ -623,11 +619,10 @@
 
 	// ---- Post-processing ----
 
-	const postProcessing = new RenderPipeline(renderer)
-
-	$effect(() => {
-		postProcessing.renderer.setSize($size.width, $size.height)
-	})
+	// Built in code, so Threlte won't dispose their geometry and materials.
+	// The motes are a Sprite, whose geometry is shared by every sprite, so
+	// only their material goes.
+	disposeOnUnmount(volumetricMesh, cubies, stickers, moteMaterial)
 
 	const volumetricLightingIntensity = uniform(1)
 	/** How bright the fog is at rest, and how much it swells with the music. */
@@ -639,17 +634,15 @@
 	volumetricLayer.disableAll()
 	volumetricLayer.enable(LAYER_VOLUMETRIC_LIGHTING)
 
-	$effect(() => {
-		if (!$camera) return
-
-		const scenePass = pass(scene, $camera)
+	usePostProcessing(({ scene, camera }) => {
+		const scenePass = pass(scene, camera)
 		const sceneColor = scenePass.getTextureNode()
 		const sceneDepth = scenePass.getTextureNode('depth')
 
 		// Occlude the fog with the scene's depth.
 		volumetricMaterial.depthNode = sceneDepth.sample(screenUV)
 
-		const volumetricPass = pass(scene, $camera, { depthBuffer: false })
+		const volumetricPass = pass(scene, camera, { depthBuffer: false })
 		volumetricPass.setLayers(volumetricLayer)
 		// Half resolution: the finer, rising fog shows pixels at a quarter.
 		volumetricPass.setResolutionScale(0.5)
@@ -660,14 +653,11 @@
 		const bloomPass = bloom(sceneColor, 1, 0.4, 0.75)
 		bloomPass.strength = bloomStrength
 
-		postProcessing.outputNode = sceneColor
-			.add(bloomPass)
-			.add(blurredVolumetricPass.mul(volumetricLightingIntensity))
-
-		return () => {
-			scenePass.dispose()
-			volumetricPass.dispose()
-			bloomPass.dispose()
+		return {
+			output: sceneColor
+				.add(bloomPass)
+				.add(blurredVolumetricPass.mul(volumetricLightingIntensity)),
+			dispose: [scenePass, volumetricPass, blurredVolumetricPass, bloomPass],
 		}
 	})
 
@@ -891,8 +881,6 @@
 		)
 		camera.current.lookAt(0, 0, 0)
 	})
-
-	useTask(() => postProcessing.render(), { stage: renderStage })
 </script>
 
 <T.PerspectiveCamera

@@ -1,11 +1,14 @@
 <script lang="ts">
 	import {
+		usePostProcessing,
+		usePostProcessingOptions,
+	} from '#lib/hooks/postprocessing.svelte.js'
+	import {
 		Line2NodeMaterial,
 		Color,
 		MathUtils,
 		Mesh,
 		Vector3,
-		RenderPipeline,
 	} from 'three/webgpu'
 	import { toonOutlinePass } from 'three/tsl'
 	import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
@@ -17,31 +20,19 @@
 	import Reflection from '#lib/components/Reflection.svelte'
 
 	const analyser = useAnalyser()
-	const { camera, scene, renderer, renderMode, size } = useThrelte()
-
-	const postProcessing = new RenderPipeline(renderer)
-
-	$effect(() => {
-		postProcessing.renderer.setSize($size.width, $size.height)
-	})
-
-	$effect(() => {
-		postProcessing.outputNode = toonOutlinePass(scene, $camera)
-	})
+	const { camera } = useThrelte()
 
 	// Render through the toon outline pass instead of the default render.
-	$effect(() => {
-		renderMode.set('manual')
-		return () => renderMode.set('always')
+	usePostProcessing(({ scene, camera }) => {
+		const outline = toonOutlinePass(scene, camera)
+		return { output: outline, dispose: [outline] }
 	})
-
-	useTask(() => {
-		postProcessing.render()
-	})
+	// Flat toon shading reads better clean.
+	usePostProcessingOptions({ grain: 0 })
 
 	let numLines = 60
 	/** Opacity of a line with no audio on its band. */
-	const minOpacity = 0.6
+	const minOpacity = 0.8
 	/** Half-width of the gap between the two walls of lines at silence. */
 	const corridor = 1.5
 	/** How quickly a line follows its band upward (per frame). */
@@ -56,14 +47,46 @@
 	const flySpeed = 8
 	/** Spacing between trail points, at about 60 frames a second. */
 	const trailStep = flySpeed / 60
-	/** Seconds for a line to fade in on arrival. */
-	const fadeInDuration = 1.5
-	/** Extra delay per line, so they cascade in rather than all at once. */
-	const fadeInStagger = 0.015
-	let elapsed = 0
+	/** First line the frame loop drives; the ones below stay hidden. */
+	const firstLine = 10
 	let grid = $state<Mesh>()
 
 	const color = new Color('red')
+	/** Lifts the unlit lines above 1 so AgX tone mapping leaves them bright. */
+	const intensity = 2.2
+
+	// ---- Made-up history, so the page opens mid-song ----
+
+	const hash = (n: number) => {
+		const s = Math.sin(n * 127.1 + 311.7) * 43758.5453
+		return s - Math.floor(s)
+	}
+
+	const valueNoise = (x: number) => {
+		const i = Math.floor(x)
+		const f = x - i
+		const u = f * f * (3 - 2 * f)
+		return hash(i) * (1 - u) + hash(i + 1) * u
+	}
+
+	/**
+	 * A stand-in for `analyser.log01` at `time` seconds: a 120 bpm kick
+	 * that dominates the low lines, noisier texture on the high ones, and
+	 * slow swells so the walls bulge in sections.
+	 */
+	const fakeLevel = (i: number, time: number) => {
+		const low = 1 - (i - firstLine) / (numLines - firstLine)
+		const beat = (time * 2) % 1
+		const kick = Math.exp(-beat * 7)
+		const texture = valueNoise(time * 6 + i * 3.7)
+		const swell = 0.5 + 0.5 * Math.sin(time * 0.35 + i * 0.12)
+		return (kick * low + texture * (1 - low) * 0.7) * swell * 0.2
+	}
+
+	const idleAt = (i: number, time: number, a: number) =>
+		Math.sin(time * 0.3 + i * 0.1) * 0.8 * (1 - a)
+
+	const startTime = performance.now() / 1000
 
 	const lines: {
 		line: Line2
@@ -80,20 +103,30 @@
 		const dir = i % 2 === 0 ? 1 : -1
 		const positions = new Float32Array(lineLength * 3)
 
-		// Start each line as a straight trail along its resting wall, running
-		// back from where the first live point lands, as if the camera had
-		// already been flying. Newest point first, as `shiftAndAddVector`
-		// keeps them.
-		for (let k = 0; k < lineLength; k += 1) {
-			positions[k * 3 + 0] = dir * corridor
+		// Fill each trail with made-up history running back from where the
+		// first live point lands, as if the camera had already been flying
+		// through a song. Played oldest to newest through the same smoothing
+		// as the live loop, so the first live frame carries on seamlessly.
+		// Newest point first, as `shiftAndAddVector` keeps them.
+		let a = 0
+		for (let k = lineLength - 1; k >= 0; k -= 1) {
+			const time = startTime - k / 60
+			const raw = fakeLevel(i, time)
+			a = MathUtils.lerp(a, raw, raw > a ? attack : release)
+			const x = dir * (corridor + a * 20) + idleAt(i, time, a)
+			positions[k * 3 + 0] = x
 			positions[k * 3 + 1] = i / 5
 			positions[k * 3 + 2] = startZ - 10 + k * trailStep
 		}
+		smoothed[i] = a
 		geometry.setPositions(positions)
 
-		// Start invisible; the frame loop fades each line in.
 		material.transparent = true
-		material.opacity = 0
+		// Lines below `firstLine` are never driven, so keep them hidden.
+		material.opacity =
+			i < firstLine
+				? 0
+				: minOpacity + (1 - minOpacity) * Math.sqrt(Math.min(1, a))
 
 		lines.push({
 			line,
@@ -112,12 +145,11 @@
 		}
 	})
 
-	useTask((delta) => {
+	useTask(() => {
 		const { z } = camera.current.position
 		const t = performance.now() / 1000
-		elapsed += delta
 
-		for (let i = 10, l = lines.length; i < l; i += 1) {
+		for (let i = firstLine, l = lines.length; i < l; i += 1) {
 			const line = lines[i]
 			const dir = i % 2 === 0 ? 1 : -1
 
@@ -131,7 +163,7 @@
 			const a = smoothed[i]
 
 			// Slow idle wander so the walls never sit perfectly straight.
-			const idle = Math.sin(t * 0.3 + i * 0.1) * 0.8 * (1 - a)
+			const idle = idleAt(i, t, a)
 
 			// Resting offset keeps the two sides apart, forming a corridor.
 			const x = dir * (corridor + a * 20) + idle
@@ -141,12 +173,7 @@
 			// Never fully fade out, and lift typical music levels (which sit well
 			// under 0.3) with a square-root curve so the lines stay readable.
 			const level = Math.min(1, a)
-			const fadeIn = Math.min(
-				1,
-				Math.max(0, (elapsed - i * fadeInStagger) / fadeInDuration)
-			)
-			const targetOpacity =
-				(minOpacity + (1 - minOpacity) * Math.sqrt(level)) * fadeIn
+			const targetOpacity = minOpacity + (1 - minOpacity) * Math.sqrt(level)
 			line.material.opacity = MathUtils.lerp(
 				line.material.opacity,
 				targetOpacity,
@@ -219,7 +246,9 @@
 		<T
 			is={material}
 			linewidth={2}
-			color={hueShift(color, index / 2000)}
+			color={hueShift(color, index / 2000)
+				.clone()
+				.multiplyScalar(intensity)}
 		/>
 		<T is={geometry} />
 	</T>

@@ -25,7 +25,14 @@
 
 	const reflectionDepth = reflection.getDepthNode()
 	reflection.target.rotateX(-Math.PI / 2)
-	scene.add(reflection.target)
+
+	$effect(() => {
+		scene.add(reflection.target)
+		return () => {
+			scene.remove(reflection.target)
+			reflection.dispose()
+		}
+	})
 
 	const floorMaterial = new MeshStandardNodeMaterial()
 	floorMaterial.transparent = true

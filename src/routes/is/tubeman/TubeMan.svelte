@@ -24,6 +24,26 @@
 
 	const analyser = useAnalyser()
 
+	// Every man starts standing straight up, so left alone they'd all rise
+	// and sway in step for the first few seconds. Run each one ahead by a
+	// different amount, to a steady made-up beat, so the crowd is already
+	// dancing out of sync when the page opens. Under two seconds they still
+	// look alike; this costs around 25 ms a man.
+	{
+		const frames = Math.round(60 * (2 + Math.random() * 2))
+		for (let f = 0; f < frames; f += 1) {
+			const beat = ((f / 60) * 2) % 1
+			man.update(1 / 60, {
+				bass: 0.5,
+				kick: Math.exp(-beat * 8),
+				energy: 0.5,
+				kickOnset: f % 30 === 0,
+				snareOnset: false,
+				active: true,
+			})
+		}
+	}
+
 	useTask((dt) => {
 		man.update(dt, {
 			bass: analyser.sampleHz(70),
@@ -42,7 +62,11 @@
 	rotation.y={props.rotation ?? 0}
 >
 	<!-- The fan the tube is mounted on. -->
-	<T.Mesh position.y={-0.25}>
+	<T.Mesh
+		position.y={-0.25}
+		castShadow
+		receiveShadow
+	>
 		<T.CylinderGeometry
 			args={[torsoRadius * 1.6, torsoRadius * 1.8, 0.5, 24]}
 		/>

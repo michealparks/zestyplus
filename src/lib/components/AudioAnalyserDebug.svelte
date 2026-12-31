@@ -76,11 +76,7 @@
 	const fmt = (v: number, digits = 4) => v.toFixed(digits)
 </script>
 
-<div
-	class="color-[#f3f3f3] panel fixed top-2 right-2 z-100 h-95/100 w-105 overflow-auto bg-black/80 p-4 text-xs backdrop-blur-sm"
->
-	<h2>Analyser Debug</h2>
-
+<div>
 	<!-- global status -->
 	<div class="row">
 		<div class="label">mic</div>
@@ -273,12 +269,6 @@
 </div>
 
 <style>
-	h2 {
-		font-size: 0.9rem;
-		margin: 0 0 0.4rem;
-		font-weight: 600;
-	}
-
 	h3 {
 		font-size: 0.8rem;
 		margin: 0.6rem 0 0.3rem;
