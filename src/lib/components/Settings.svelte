@@ -37,7 +37,7 @@
 {#if open}
 	<button
 		aria-label="Exit settings"
-		class="absolute top-0 left-0 z-20 grid h-screen w-screen cursor-default bg-amber-400 opacity-10"
+		class="absolute top-0 left-0 z-20 grid h-screen w-screen cursor-default bg-black/50"
 		onclick={(event) => {
 			if (event.target === event.currentTarget) {
 				open = false
@@ -45,10 +45,13 @@
 		}}
 	></button>
 	<div
-		class="text-secondary-800 pointer-events-none absolute top-0 left-0 z-20 grid h-screen w-screen place-content-center"
+		class="pointer-events-none absolute top-0 left-0 z-20 grid h-screen w-screen place-content-center text-white"
 	>
 		<div
-			class="card pointer-events-auto w-80 rounded-sm bg-white p-4 shadow-xl"
+			class="card border-primary-500/40 pointer-events-auto w-80 border bg-black/85 p-4 shadow-xl backdrop-blur-md"
+			style="
+				background-image: radial-gradient(at 100% 0%,hsla(135,34%,70%,.14) 0px,transparent 50%),radial-gradient(at 85% 100%,hsla(31,83%,50%,.14) 0px,transparent 50%);
+			"
 		>
 			<div class="-mt-12 mb-4 flex w-full justify-center">
 				<img
@@ -63,7 +66,7 @@
 					<small>Not sure what to play?</small>
 
 					<a
-						class="btn btn-sm preset-outlined-secondary-500 text-xs"
+						class="btn btn-sm preset-outlined-primary-500 text-primary-500 text-xs"
 						href="https://open.spotify.com/playlist/4tVBE82yQc4TifaJJi1RLg?si=212a6543d58945a8"
 						target="_blank"
 					>
@@ -71,13 +74,17 @@
 					</a>
 				</div>
 
-				<hr class="border-secondary-500 w-full border-t opacity-50" />
+				<hr class="w-full border-t border-white/15" />
 
 				<div class="flex flex-col justify-between gap-1.5 text-xs">
-					<h4 class="text-sm"><strong>Keybindings</strong></h4>
+					<h4 class="text-primary-500 text-sm"><strong>Keybindings</strong></h4>
 					{#each [['←', 'Previous page'], ['→', 'Next page'], ['F', 'Fullscreen'], ['C', 'Costco mode']] as [key, label] (label)}
 						<div class="flex w-full items-center gap-2">
-							<kbd class="kbd h-6 w-6 font-mono text-black">{key}</kbd>
+							<kbd
+								class="grid h-6 w-6 place-content-center rounded-sm border border-b-2 border-white/40 bg-white/10 font-mono"
+							>
+								{key}
+							</kbd>
 							<div>
 								{label}
 							</div>
@@ -85,7 +92,7 @@
 					{/each}
 				</div>
 
-				<hr class="border-secondary-500 w-full border-t opacity-50" />
+				<hr class="w-full border-t border-white/15" />
 
 				<Spotify />
 			</div>

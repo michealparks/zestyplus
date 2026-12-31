@@ -23,12 +23,8 @@
 		floor,
 		fract,
 		luminance,
-		materialEmissive,
 		mix,
-		mx_noise_float,
-		mx_worley_noise_vec2,
 		pass,
-		positionLocal,
 		screenSize,
 		screenUV,
 		sin,
@@ -41,7 +37,6 @@
 	} from 'three/tsl'
 	import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 	import type Node from 'three/src/nodes/core/Node.js'
-	import type UniformNode from 'three/src/nodes/core/UniformNode.js'
 	import { T, useTask, useThrelte } from '@threlte/core/webgpu'
 	import {
 		Collider,
@@ -51,7 +46,7 @@
 	} from '@threlte/rapier'
 	import type { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat'
 
-	import { useAnalyser, LOG_BIN_COUNT } from '#lib/analyser.svelte.js'
+	import { useAnalyser } from '#lib/analyser.svelte.js'
 	import Lightformer from '#lib/components/Lightformer.svelte'
 
 	const { scene, toneMapping, camera } = useThrelte()
@@ -94,15 +89,19 @@
 	/** Most broken cubes on screen at once, dissolving ones included. */
 	const MAX_GROUPS = 4
 	const MAX_GROUP_AGE = 25
-	/** Spectrum bins the shards are spread across, bass near the impact. */
-	const BIN_MIN = 4
-	const BIN_MAX = Math.min(110, LOG_BIN_COUNT - 1)
-	/** Seconds for broken faces to lose about two thirds of their heat. */
-	const COOL_TIME = 1.6
-	/** How much a loud band warms its shards back up. */
-	const REHEAT = 0.55
-	/** Heat the seams glow with as a cube pulls itself back together. */
-	const REFORM_HEAT = 0.7
+	/** Rim light in silence, and how much punches brighten it. */
+	const RIM_BASE = 4
+	const RIM_PUNCH = 6
+	/** Colour of the broken faces, which glow flat and unlit. */
+	const INTERIOR_COLOR = '#ffffff'
+	/** Their brightness in silence, and how much punches add. */
+	const INTERIOR_BASE = 1.2
+	const INTERIOR_PUNCH = 1.5
+	/**
+	 * Size each piece shrinks to, around its own centre, as a cube pulls
+	 * itself back together: the gaps left show the glowing faces as seams.
+	 */
+	const SEAM_SCALE = 0.95
 
 	// --- Types ----------------------------------------------------------------
 
@@ -123,13 +122,8 @@
 		mesh: Mesh
 		/** The cube's original, polished surface. */
 		material: MeshPhysicalNodeMaterial
-		/** Freshly broken faces: rougher, and they glow. */
-		inner: MeshPhysicalNodeMaterial
-		/** How hot the broken faces are: 1 just broken, cooling toward 0. */
-		heat: number
-		/** The heat the broken faces' crust pattern follows, music included. */
-		heatUniform: UniformNode<'float', number>
-		bin: number
+		/** Freshly broken faces: rougher and a shade lighter. */
+		inner: MeshBasicNodeMaterial
 		/** Center in the cube's frame at the moment of breaking. */
 		localPos: Vector3
 		homePos: Vector3
@@ -279,24 +273,6 @@
 		}
 	})
 
-	// --- Molten colour --------------------------------------------------------
-
-	/** Cooling glow, from dark through deep red and orange to yellow-white. */
-	const heatStops = [
-		new Color('#000000'),
-		new Color('#4a0802'),
-		new Color('#c8300a'),
-		new Color('#ff8c2a'),
-		new Color('#fff0c8'),
-	]
-
-	/** Sets `out` to the glow colour for heat 0–1. */
-	const heatColor = (heat: number, out: Color) => {
-		const x = clamp01(heat) * (heatStops.length - 1)
-		const i = Math.min(Math.floor(x), heatStops.length - 2)
-		return out.lerpColors(heatStops[i], heatStops[i + 1], x - i)
-	}
-
 	/**
 	 * Obsidian: near-black volcanic glass, mirror-smooth, with a faint oily
 	 * sheen. Shared by whole cubes and the outer faces of pieces.
@@ -314,23 +290,21 @@
 		})
 
 	/**
-	 * The face left where the cube was cut open: molten rock under a crust.
-	 * Freshly broken it glows all over; as it cools, dark plates of crust
-	 * close over it until only the seams between them still glow.
+	 * The face left where the cube was cut open: one flat, glowing colour,
+	 * unlit, so every piece's broken side reads at a glance. Its brightness
+	 * pulses with the punches.
+	 *
+	 * Every shard's material shares this one node. A material's shader is
+	 * built afresh for each distinct node, so per-shard nodes would build a
+	 * hundred-odd shaders the moment a cube breaks and freeze the page.
 	 */
-	const fractureMaterial = (heat: UniformNode<'float', number>) => {
-		const material = new MeshPhysicalNodeMaterial({
-			color: '#1a0e0b',
-			roughness: 0.75,
-			metalness: 0,
-		})
-		const p = positionLocal.mul(7)
-		const cells = mx_worley_noise_vec2(p)
-		const seamWidth = mix(0.03, 0.6, heat)
-		const seams = smoothstep(seamWidth, 0, cells.y.sub(cells.x))
-		const swirl = mx_noise_float(p.mul(0.6)).mul(0.5).add(0.5)
-		const plates = heat.mul(heat).mul(mix(0.35, 1, swirl))
-		material.emissiveNode = materialEmissive.mul(seams.max(plates))
+	const interiorBrightness = uniform(INTERIOR_BASE)
+	const interiorColor = vec3(new Vector3().setFromColor(new Color(INTERIOR_COLOR)))
+	const interiorNode = interiorColor.mul(interiorBrightness)
+
+	const fractureMaterial = () => {
+		const material = new MeshBasicNodeMaterial()
+		material.colorNode = interiorNode
 		return material
 	}
 
@@ -647,11 +621,7 @@
 		const source = new Mesh(c.mesh.geometry, c.mesh.material)
 		const pieces = fracture(source, impact, normal, depth)
 
-		// Rank by distance from the impact: nearest pieces listen to the bass.
-		const ranked = pieces
-			.filter(isSolid)
-			.map((mesh) => ({ mesh, d: mesh.position.distanceTo(impact) }))
-			.sort((a, b) => a.d - b.d)
+		const solid = pieces.filter(isSolid)
 
 		const group: Group = {
 			kind: 'group',
@@ -665,12 +635,10 @@
 			born: time,
 		}
 
-		ranked.forEach(({ mesh }, i) => {
-			const t = ranked.length > 1 ? i / (ranked.length - 1) : 0
+		solid.forEach((mesh) => {
 			const material = surfaceMaterial()
-			const heatUniform = uniform(1)
-			const inner = fractureMaterial(heatUniform)
 			const localPos = mesh.position.clone()
+			const inner = fractureMaterial()
 			mesh.geometry = splitFaces(mesh.geometry, localPos, c.size / 2)
 			mesh.position.set(0, 0, 0)
 			mesh.quaternion.identity()
@@ -684,9 +652,6 @@
 				mesh,
 				material,
 				inner,
-				heat: 1,
-				heatUniform,
-				bin: Math.round(BIN_MIN + t * (BIN_MAX - BIN_MIN)),
 				localPos,
 				homePos,
 				homeQuat: c.quat.clone(),
@@ -720,8 +685,8 @@
 	) => {
 		aimShards(g, impact, normal, strength)
 		for (const shard of g.shards) {
-			shard.heat = 1
 			const body = shard.body
+			shard.mesh.scale.setScalar(1)
 			if (!body) continue
 			body.setBodyType(rapier.RigidBodyType.Dynamic, true)
 			body.setLinvel(shard.linvel, true)
@@ -960,10 +925,6 @@
 			)
 			cube.quat.premultiply(q1)
 			cube.body?.setNextKinematicRotation(cube.quat)
-			// Heat showing through the glass on punches.
-			const glow = clamp01(analyser.punch / punchPeak)
-			heatColor(0.25 + glow * 0.25, cube.mesh.material.emissive)
-			cube.mesh.material.emissiveIntensity = glow * glow * 0.8
 		}
 
 		const total = groups.reduce((n, g) => n + g.shards.length, 0)
@@ -984,14 +945,13 @@
 				const t = clamp01((time - g.since) / REFORM_DURATION)
 				const e = easeInOutCubic(t)
 				for (const shard of g.shards) {
-					// The seams warm up as they close, and cool once whole.
-					shard.heat = Math.max(shard.heat, REFORM_HEAT * e)
 					shard.body?.setNextKinematicTranslation(
 						v1.lerpVectors(shard.startPos, shard.homePos, e)
 					)
 					shard.body?.setNextKinematicRotation(
 						q1.slerpQuaternions(shard.startQuat, shard.homeQuat, e)
 					)
+					shard.mesh.scale.setScalar(1 + (SEAM_SCALE - 1) * e)
 				}
 				if (t >= 1) {
 					g.state = 'whole'
@@ -1009,25 +969,11 @@
 			}
 		}
 
-		// Broken faces cool over time (at slow-motion speed too), and each
-		// shard's spectrum bin warms it back up. The obsidian stays black.
-		const spectrum = analyser.logSmooth01
-		const cooling = Math.exp(-dt / COOL_TIME)
-		for (const g of groups) {
-			for (const shard of g.shards) {
-				shard.heat *= cooling
-				const v = spectrum[shard.bin] ?? 0
-				const heat = clamp01(shard.heat + v * v * REHEAT)
-				shard.heatUniform.value = heat
-				// The colour of the hottest part; the crust pattern dims the rest.
-				heatColor(0.45 + heat * 0.55, shard.inner.emissive)
-				shard.inner.emissiveIntensity = 1 + heat * 4
-				// A dim ember in the glass, only while it's really hot, so cooled
-				// obsidian stays black.
-				heatColor(0.5, shard.material.emissive)
-				shard.material.emissiveIntensity = heat ** 4 * 0.4
-			}
-		}
+		// The rim light pulses with the punches, picking out the edges of the
+		// glass against the black.
+		const punch = clamp01(analyser.punch / punchPeak)
+		rimLight.intensity = RIM_BASE + punch * punch * RIM_PUNCH
+		interiorBrightness.value = INTERIOR_BASE + punch * punch * INTERIOR_PUNCH
 	})
 </script>
 
@@ -1039,7 +985,7 @@
 
 <T
 	is={light}
-	intensity={3}
+	intensity={5}
 	position={[5, 5, 5]}
 	castShadow
 	shadow.camera.left={-5}

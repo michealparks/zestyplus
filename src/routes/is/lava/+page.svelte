@@ -38,6 +38,11 @@
 	// A resting ball rises this often, in seconds. Each rise takes about six
 	// seconds, so this sets how many are up at once (about 6 / launchEvery).
 	const launchEvery = 0.7
+	// A ball's trip, up and back down, runs between these two angles at one
+	// radian per second.
+	const tripStart = -Math.PI / 2
+	const tripEnd = (3 * Math.PI) / 2
+	const heightAt = (angle: number) => 0.5 * Math.sin(angle) - 0.5
 	const scale = 0.25
 	const balls: { marchingCube: MarchingCube }[] = []
 
@@ -87,6 +92,17 @@
 		balls.push({ marchingCube })
 	}
 
+	// Start in the middle of things: as many balls in the air as there are once
+	// it's been going a while, launched one after another, first ball first.
+	const airborne = Math.ceil((tripEnd - tripStart) / launchEvery)
+	for (let i = 0; i < airborne; i += 1) {
+		const { marchingCube } = balls[i]
+		const angle = tripStart + (airborne - 1 - i) * launchEvery
+		marchingCube.animating = 'up'
+		marchingCube.userData.x = angle
+		marchingCube.position.y = heightAt(angle)
+	}
+
 	let elapsed = 0
 	let impulse = 0
 	let kick = 0
@@ -129,15 +145,15 @@
 				marchingCube.animating === ''
 			) {
 				marchingCube.animating = 'up'
-				marchingCube.userData.x = -Math.PI / 2
+				marchingCube.userData.x = tripStart
 				elapsed = 0
 				continue
 			}
 
 			if (marchingCube.animating) {
-				marchingCube.position.y = 0.5 * Math.sin(marchingCube.userData.x) - 0.5
+				marchingCube.position.y = heightAt(marchingCube.userData.x)
 				marchingCube.userData.x += delta
-				if (marchingCube.userData.x >= (3 * Math.PI) / 2) {
+				if (marchingCube.userData.x >= tripEnd) {
 					marchingCube.animating = ''
 				}
 			}
