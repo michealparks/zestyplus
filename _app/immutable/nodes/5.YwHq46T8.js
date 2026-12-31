@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/CCs18L6p.js";
